@@ -525,6 +525,7 @@ class Config extends ConfigCompat
             `proxied`                       tinyint NOT NULL DEFAULT '0',
             `strict`                        tinyint NOT NULL DEFAULT '0',
             `debug`                         tinyint NOT NULL DEFAULT '0',
+            `expose_sp_metadata`            tinyint NOT NULL DEFAULT '0',
             `user_jit`                      tinyint NOT NULL DEFAULT '0',
             `sync_on_login`                 tinyint NOT NULL DEFAULT '0',
             `request_timeout`               int NOT NULL DEFAULT '15',
@@ -657,7 +658,27 @@ class Config extends ConfigCompat
                 $migration->addField($table, ConfigEntity::SCIM_GROUP_POLICY, 'string', ['value' => 'create_scoped']);
             }
 
+            $addedExposeSpMetadata = false;
+            if (!$DB->fieldExists($table, ConfigEntity::EXPOSE_SP_METADATA, false)) {
+                $migration->addField($table, ConfigEntity::EXPOSE_SP_METADATA, 'bool', ['value' => '0']);
+                $addedExposeSpMetadata = true;
+            }
+
             $migration->migrationOneTable($table);
+
+            if ($addedExposeSpMetadata) {
+                $existingMetaRows = $DB->request([
+                    'SELECT' => [ConfigEntity::ID, ConfigEntity::DEBUG],
+                    'FROM'   => $table,
+                ]);
+                foreach ($existingMetaRows as $metaRow) {
+                    $DB->update(
+                        $table,
+                        [ConfigEntity::EXPOSE_SP_METADATA => empty($metaRow[ConfigEntity::DEBUG]) ? 0 : 1],
+                        [ConfigEntity::ID => (int) $metaRow[ConfigEntity::ID]]
+                    );
+                }
+            }
 
             /**
              * Normalize columns previously created with bare 'tinyint' or ignored 'default' keys

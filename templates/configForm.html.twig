@@ -849,9 +849,10 @@
                     <span class="d-none d-xl-block">{{ __("Delete") }}</span>
                     </button>
             </div>
-            {% if inputfields.debug.value == true %}
+            {% if inputfields.expose_sp_metadata.value == true %}
             <div class="m-1 align-middle text-muted pull-left pt-2">
                 {{ __('⚠️ Warning SP metadata exposed! - ROWID: %1$s | CREATED DATE: %2$s | LAST UPDATED: %3$s', plugin)|format(inputfields.id.value, inputfields.date_creation.value|formatted_datetime, inputfields.date_mod.value|formatted_datetime) }}
+            </div>
             {% endif %}
         </div>
     </div>

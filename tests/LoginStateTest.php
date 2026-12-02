@@ -125,12 +125,13 @@ namespace GlpiPlugin\Samlsso\Tests {
             }
 
             $templateContent = file_get_contents($templateFile);
-
-            // Check that we format the creation/mod dates in the warning bar at the bottom
+            if (str_contains($templateContent, 'Warning SP metadata exposed')
+                && !str_contains($templateContent, 'inputfields.expose_sp_metadata.value == true')) {
+                throw new \Exception("Footer metadata warning must be gated on expose_sp_metadata.");
+            }
             if (!str_contains($templateContent, 'date_creation.value|formatted_datetime')) {
                 throw new \Exception("Twig template does not apply formatted_datetime filter to date_creation.");
             }
-
             if (!str_contains($templateContent, 'date_mod.value|formatted_datetime')) {
                 throw new \Exception("Twig template does not apply formatted_datetime filter to date_mod.");
             }

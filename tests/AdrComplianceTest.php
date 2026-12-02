@@ -486,6 +486,7 @@ namespace GlpiPlugin\Samlsso\Tests {
                 \GlpiPlugin\Samlsso\Config\ConfigEntity::CONF_ICON_URL,
                 \GlpiPlugin\Samlsso\Config\ConfigEntity::LOGIN_HEADER_TEXT,
                 \GlpiPlugin\Samlsso\Config\ConfigEntity::FORCE_AUTHN,
+                \GlpiPlugin\Samlsso\Config\ConfigEntity::EXPOSE_SP_METADATA,
                 \GlpiPlugin\Samlsso\Config\ConfigEntity::DEST_VALIDATION,
                 \GlpiPlugin\Samlsso\Config\ConfigEntity::SAML_XML_STRUCTURE,
             ] as $requiredTplKey) {

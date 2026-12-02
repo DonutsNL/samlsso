@@ -558,8 +558,11 @@ namespace {
              * @param bool $force Force write even if logging disabled.
              * @return bool Always returns true.
              */
-            public static function logInFile(string $name, string $text, bool $force = false): bool { 
-                return true; 
+            public static array $metaLog = [];
+
+            public static function logInFile(string $name, string $text, bool $force = false): bool {
+                self::$metaLog[] = $text;
+                return true;
             }
 
             /**

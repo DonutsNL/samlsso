@@ -155,7 +155,7 @@ namespace GlpiPlugin\Samlsso\Tests {
                 return;
             }
 
-            $boolPrefixes = ['enforce_', 'proxied', 'strict', 'debug', 'user_jit', 'security_', 'compress_', 'validate_', 'lowercase_', 'is_', 'force_', 'scim_enabled'];
+            $boolPrefixes = ['enforce_', 'proxied', 'strict', 'debug', 'expose_', 'user_jit', 'security_', 'compress_', 'validate_', 'lowercase_', 'is_', 'force_', 'scim_enabled'];
             foreach ($boolPrefixes as $prefix) {
                 if (str_starts_with($field, $prefix) && $actualType !== 'TINYINT') {
                     throw new \Exception("Flag field '$field' should be TINYINT, found $actualType");
@@ -534,6 +534,46 @@ namespace GlpiPlugin\Samlsso\Tests {
         }
 
         /**
+         * Test that expose_sp_metadata is mapped independently of debug (Issue #205).
+         *
+         * @throws \Exception if the exposure flag is missing or the validator ignores 0/1.
+         */
+        public function testExposeSpMetadataConfig(): void {
+            if (ConfigEntity::EXPOSE_SP_METADATA !== 'expose_sp_metadata') {
+                throw new \Exception("ConfigEntity::EXPOSE_SP_METADATA should be 'expose_sp_metadata'");
+            }
+
+            $entity = new ConfigEntity();
+            $fields = $entity->getFields();
+            if (!array_key_exists(ConfigEntity::EXPOSE_SP_METADATA, $fields)) {
+                throw new \Exception("expose_sp_metadata not present in ConfigEntity getFields()");
+            }
+            if (!empty($fields[ConfigEntity::EXPOSE_SP_METADATA][ConfigItem::VALUE])) {
+                throw new \Exception("New IdP template must default expose_sp_metadata to disabled");
+            }
+
+            $reflectionMethod = new \ReflectionMethod(ConfigItem::class, 'expose_sp_metadata');
+            $reflectionMethod->setAccessible(true);
+
+            $res = $reflectionMethod->invoke($entity, 1);
+            if (empty($res[ConfigItem::VALUE])) {
+                throw new \Exception("expose_sp_metadata validator did not handle 1 as active value");
+            }
+
+            $resOff = $reflectionMethod->invoke($entity, 0);
+            if (!empty($resOff[ConfigItem::VALUE])) {
+                throw new \Exception("expose_sp_metadata validator did not handle 0 as inactive value");
+            }
+
+            $meta = file_get_contents(dirname(__DIR__) . '/src/LoginFlow/Meta.php');
+            if ($meta === false || !str_contains($meta, 'ConfigEntity::EXPOSE_SP_METADATA') || str_contains($meta, 'ConfigEntity::DEBUG')) {
+                throw new \Exception("Meta::getSPMeta() must gate on expose_sp_metadata and not on debug");
+            }
+
+            echo "✅ Config: expose_sp_metadata mapping, default, and debug decoupling verified (Issue #205)\n";
+        }
+
+        /**
          * Test that custom button icon URL and login screen header text are correctly
          * configured, validated, and retrievable via ConfigEntity (Issue #159).
          */
@@ -832,6 +872,7 @@ namespace GlpiPlugin\Samlsso\Tests {
                 ConfigEntity::XML_VALIDATION => ['eval' => ConfigItem::VALID, 'errors' => ''],
                 ConfigEntity::DEST_VALIDATION => ['eval' => ConfigItem::VALID, 'errors' => ''],
                 ConfigEntity::LOWERCASE_URL => ['eval' => ConfigItem::VALID, 'errors' => ''],
+                ConfigEntity::EXPOSE_SP_METADATA => ['eval' => ConfigItem::VALID, 'errors' => ''],
                 ConfigEntity::SP_CERTIFICATE => ['eval' => ConfigItem::VALID, 'errors' => ''],
                 ConfigEntity::SP_KEY_SOURCE => ['eval' => ConfigItem::VALID, 'errors' => ''],
                 ConfigEntity::SP_KEY => ['eval' => ConfigItem::VALID, 'errors' => ''],
@@ -1158,6 +1199,7 @@ namespace {
         $test->testStrictDisabledAutoDisableInboundSecurity();
         $test->testSpPrivateKeySources();
         $test->testForceAuthnConfig();
+        $test->testExposeSpMetadataConfig();
         $test->testCustomLoginScreenHeaderAndButtonIcon();
         $test->testSpPrivateKeySecurity();
         $test->testForceLogoffCsrfProtection();

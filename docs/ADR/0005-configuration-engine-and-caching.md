@@ -28,6 +28,9 @@ All Identity Provider configuration settings are governed by a strict **two-tier
    - `ConfigEntity::getFields()` caches `SHOW COLUMNS FROM` metadata per database instance.
 2. Both `Config::clearCache()` and `ConfigEntity::clearCache()` are provided so unit tests can reset state cleanly between test cases.
 
+### 3. SP metadata exposure
+SAML practice treats the SP EntityDescriptor (entityID, ACS, SLO, signing certificate) as a public federation document. Publication is `expose_sp_metadata`, not `debug`. New IdP rows default the flag off. Upgrades copy the previous `debug` value once, so an IdP that was not serving metadata stays hidden. `debug` only turns on php-saml traces and diagnostic UI. `GET /front/meta/{idpId}` stays unauthenticated. A missing, inactive, deleted, or non-exposed IdP, and any generation failure, all return HTTP 404 with the same generic body. `security_signmetadata` still signs that document through `ConfigEntity::getPhpSamlConfig()` when exposure is on.
+
 ---
 
 ## Prohibited Patterns (Do Not Circumvent)

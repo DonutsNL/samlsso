@@ -574,6 +574,7 @@ namespace GlpiPlugin\Samlsso\Config {
             public const PROXIED         = 'proxied';
             public const STRICT          = 'strict';
             public const DEBUG           = 'debug';
+            public const EXPOSE_SP_METADATA = 'expose_sp_metadata';
             public const USER_JIT        = 'user_jit';
             public const SP_CERTIFICATE  = 'sp_certificate';
             public const SP_KEY          = 'sp_private_key';
@@ -628,6 +629,8 @@ namespace GlpiPlugin\Samlsso\Config {
             public static bool $mockIsActive = true;
             /** @var bool Static deleted mock flag. */
             public static bool $mockIsDeleted = false;
+            /** @var int Counts constructor calls in the current process. */
+            public static int $mockConstructed = 0;
 
             /**
              * ConfigEntity constructor.
@@ -635,6 +638,7 @@ namespace GlpiPlugin\Samlsso\Config {
              * @param int $id Entity ID.
              */
             public function __construct(int $id = -1) {
+                self::$mockConstructed++;
                 if (self::$mockThrow !== null) {
                     throw self::$mockThrow;
                 }
@@ -1653,6 +1657,7 @@ namespace GlpiPlugin\Samlsso\Tests {
                         ['Field' => 'security_nameidencrypted', 'Type' => 'tinyint', 'Null' => 'NO'],
                         ['Field' => 'security_authnrequestssigned', 'Type' => 'tinyint', 'Null' => 'NO'],
                         ['Field' => 'force_authn', 'Type' => 'tinyint', 'Null' => 'NO'],
+                        ['Field' => 'expose_sp_metadata', 'Type' => 'tinyint', 'Null' => 'NO'],
                         ['Field' => 'conf_icon_url', 'Type' => 'varchar(255)', 'Null' => 'YES'],
                         ['Field' => 'login_header_text', 'Type' => 'varchar(255)', 'Null' => 'YES'],
                         ['Field' => 'security_logoutrequestsigned', 'Type' => 'tinyint', 'Null' => 'NO'],
