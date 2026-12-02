@@ -575,7 +575,7 @@ class ConfigItem    //NOSONAR
     {
         return array_merge(
             [
-                ConfigItem::FORMEXPLAIN   => __('If enabled, OneLogin PHPSAML prints status and error messages, and samlSSO shows extra diagnostic details. Not every toolkit message is captured. Leave this disabled in production. Debug mode does not publish Service Provider metadata.', PLUGIN_NAME),
+                ConfigItem::FORMEXPLAIN   => __('If enabled, OneLogin PHPSAML prints status and error messages, and samlSSO shows extra diagnostic details. Not every toolkit message is captured. Leave this disabled in production.', PLUGIN_NAME),
                 ConfigItem::FORMTITLE     => __('DEBUG', PLUGIN_NAME),
                 ConfigItem::FIELD         => __function__,
                 ConfigItem::VALIDATOR     => __method__,
@@ -594,7 +594,7 @@ class ConfigItem    //NOSONAR
     {
         return array_merge(
             [
-                ConfigItem::FORMEXPLAIN   => __('If enabled, the public metadata URL returns this service provider EntityDescriptor (ACS, SLO, and signing certificate) so an identity provider can import it. Disable it to stop serving that document. Debug mode does not control this URL.', PLUGIN_NAME),
+                ConfigItem::FORMEXPLAIN   => __('If enabled, the public metadata URL returns this service provider EntityDescriptor (ACS, SLO, and signing certificate) so an identity provider can import it.', PLUGIN_NAME),
                 ConfigItem::FORMTITLE     => __('EXPOSE SP METADATA', PLUGIN_NAME),
                 ConfigItem::FIELD         => __function__,
                 ConfigItem::VALIDATOR     => __method__,

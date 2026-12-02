@@ -132,7 +132,7 @@ namespace GlpiPlugin\Samlsso\Tests {
         public function testExposedWithoutDebug(): void {
             $this->reset();
             ConfigEntity::$mockFields = [
-                ConfigEntity::EXPOSE_SP_METADATA => 1,
+                ConfigEntity::EXPOSE_SP_METADATA => true,
                 ConfigEntity::DEBUG => 0,
                 ConfigEntity::IS_ACTIVE => 1,
             ];
@@ -176,13 +176,13 @@ namespace GlpiPlugin\Samlsso\Tests {
         public function testInactiveAndFailure(): void {
             $this->reset();
             ConfigEntity::$mockIsActive = false;
-            ConfigEntity::$mockFields = [ConfigEntity::EXPOSE_SP_METADATA => 1];
+            ConfigEntity::$mockFields = [ConfigEntity::EXPOSE_SP_METADATA => true];
             $response = (new Meta())->getSPMeta(new Request(['idpId' => 7]));
             $this->assertHidden($response, 'inactive idp');
 
             $this->reset();
             ConfigEntity::$mockFields = [
-                ConfigEntity::EXPOSE_SP_METADATA => 1,
+                ConfigEntity::EXPOSE_SP_METADATA => true,
                 ConfigEntity::IS_ACTIVE => 1,
             ];
             \OneLogin\Saml2\Settings::$mockThrow = new \Exception('sign failed');
@@ -190,6 +190,43 @@ namespace GlpiPlugin\Samlsso\Tests {
             $this->assertHidden($response, 'generation failure');
             self::assertLogged('sign failed');
             echo "✅ Meta: inactive IdP and generation failure return 404 (#205)\n";
+        }
+
+        public function testNonTrueExposureStaysHidden(): void {
+            $this->reset();
+            ConfigEntity::$mockFields = [
+                ConfigEntity::EXPOSE_SP_METADATA => 'no',
+                ConfigEntity::IS_ACTIVE => 1,
+            ];
+            $response = (new Meta())->getSPMeta(new Request(['idpId' => 7]));
+            $this->assertHidden($response, 'string no must not expose metadata');
+            if (\OneLogin\Saml2\Settings::$constructed !== 0) {
+                throw new \Exception('Settings must not be built unless exposure is boolean true.');
+            }
+            echo "✅ Meta: non-true exposure value returns 404 (#205)\n";
+        }
+
+        public function testInvalidXmlIsRefused(): void {
+            $this->reset();
+            ConfigEntity::$mockFields = [
+                ConfigEntity::EXPOSE_SP_METADATA => true,
+                ConfigEntity::IS_ACTIVE => 1,
+            ];
+            \OneLogin\Saml2\Settings::$metadata = 'not xml';
+            $response = (new Meta())->getSPMeta(new Request(['idpId' => 7]));
+            $this->assertHidden($response, 'invalid xml');
+            self::assertLogged('metadata is not valid XML for id 7');
+            echo "✅ Meta: invalid metadata XML returns 404 (#205)\n";
+        }
+
+        public function testInvalidConfigurationLog(): void {
+            $this->reset();
+            ConfigEntity::$mockIsValid = false;
+            ConfigEntity::$mockFields = [ConfigEntity::EXPOSE_SP_METADATA => true];
+            $response = (new Meta())->getSPMeta(new Request(['idpId' => 7]));
+            $this->assertHidden($response, 'invalid configuration');
+            self::assertLogged('invalid configuration for id 7');
+            echo "✅ Meta: invalid configuration is logged as such (#205)\n";
         }
 
         private static function assertLogged(string $needle): void
@@ -219,6 +256,9 @@ namespace {
         $test->testHiddenWhenExposureOffEvenIfDebugOn();
         $test->testInvalidId();
         $test->testInactiveAndFailure();
+        $test->testNonTrueExposureStaysHidden();
+        $test->testInvalidXmlIsRefused();
+        $test->testInvalidConfigurationLog();
     } catch (\Exception $e) {
         echo "\n❌ Test Failed: " . $e->getMessage() . "\n";
         exit(1);

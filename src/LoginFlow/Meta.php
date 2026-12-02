@@ -78,22 +78,22 @@ class Meta
         try {
             $configEntity = new ConfigEntity($idpId);
             if (!$configEntity->isValid()) {
-                self::logRefusal('unknown id ' . $idpId);
+                self::logRefusal('invalid configuration for id ' . $idpId);
                 return self::notFound();
             }
             if (!$configEntity->isActive() || $configEntity->isDeleted()) {
                 self::logRefusal('inactive or deleted id ' . $idpId);
                 return self::notFound();
             }
-            if (!(bool) $configEntity->getField(ConfigEntity::EXPOSE_SP_METADATA)) {
+            if ($configEntity->getField(ConfigEntity::EXPOSE_SP_METADATA) !== true) {
                 self::logRefusal('metadata hidden for id ' . $idpId);
                 return self::notFound();
             }
 
             $samlSettings = new Settings($configEntity->getPhpSamlConfig());
-            $metadata = $samlSettings->getSPMetadata();
-            if (!is_string($metadata) || $metadata === '') {
-                self::logRefusal('empty metadata for id ' . $idpId);
+            $metadata = self::metadataDocument($samlSettings->getSPMetadata());
+            if ($metadata === null) {
+                self::logRefusal('metadata is not valid XML for id ' . $idpId);
                 return self::notFound();
             }
 
@@ -102,6 +102,36 @@ class Meta
             self::logRefusal('metadata generation failed for id ' . $idpId . ': ' . $e->getMessage());
             return self::notFound();
         }
+    }
+
+    /**
+     * Accepts only a string that DOM can load as XML.
+     *
+     * A Stringable object is cast once. Any other type, an empty string, or a
+     * document DOM rejects is refused.
+     *
+     * @param mixed $metadata Value returned by Settings::getSPMetadata().
+     * @return string|null XML document, or null when it must not be served.
+     */
+    private static function metadataDocument(mixed $metadata): ?string
+    {
+        if (is_object($metadata) && method_exists($metadata, '__toString')) {
+            $metadata = (string) $metadata;
+        }
+        if (!is_string($metadata) || $metadata === '') {
+            return null;
+        }
+
+        $document = new \DOMDocument();
+        $previous = libxml_use_internal_errors(true);
+        $loaded = $document->loadXML($metadata);
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+        if ($loaded !== true) {
+            return null;
+        }
+
+        return $metadata;
     }
 
     /**
