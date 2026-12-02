@@ -358,12 +358,24 @@ msgstr ""
 msgid "STRICT"
 msgstr ""
 
-#: src/Config/ConfigItem.php:522
+#: src/Config/ConfigItem.php:578
 msgid ""
-"If enabled, it will force OneLogin PHPSAML to print status and error "
-"messages. Be aware that not all messages might be captured by samlSSO and "
-"might therefore not become visible. WARNING: Enabling debug mode will expose "
-"the Service Provider metadata publicly."
+"If enabled, OneLogin PHPSAML prints status and error messages, and samlSSO "
+"shows extra diagnostic details. Not every toolkit message is captured. Leave "
+"this disabled in production. Debug mode does not publish Service Provider "
+"metadata."
+msgstr ""
+
+#: src/Config/ConfigItem.php:597
+msgid ""
+"If enabled, the public metadata URL returns this service provider "
+"EntityDescriptor (ACS, SLO, and signing certificate) so an identity provider "
+"can import it. Disable it to stop serving that document. Debug mode does not "
+"control this URL."
+msgstr ""
+
+#: src/Config/ConfigItem.php:598
+msgid "EXPOSE SP METADATA"
 msgstr ""
 
 #: src/Config/ConfigItem.php:535
@@ -1298,16 +1310,8 @@ msgstr ""
 msgid "APPLY RULES ON AUTH"
 msgstr ""
 
-#: src/LoginFlow/Meta.php:77
-msgid "Error fetching spMetadata."
-msgstr ""
-
-#: src/LoginFlow/Meta.php:82
-msgid "Invalid id or metadata not exposed."
-msgstr ""
-
-#: src/LoginFlow/Meta.php:87
-msgid "Error fetching config."
+#: src/LoginFlow/Meta.php:98
+msgid "Not found."
 msgstr ""
 
 #: src/LoginFlow/User.php:170
@@ -1612,19 +1616,23 @@ msgid ""
 "originating from the correct service provider."
 msgstr ""
 
-#: templates/configForm/provider.html.twig:49
+#: templates/configForm/provider.html.twig:38
+msgid "Give this URL to your identity provider to import SP metadata:"
+msgstr ""
+
+#: templates/configForm/provider.html.twig:41
 msgid "MetaUrl"
 msgstr ""
 
-#: templates/configForm/provider.html.twig:51
-msgid ""
-"The location of the metadata provider for this service provider (GLPI). The "
-"meta location can be used by the identity provider to collect important "
-"information from this service provider like what public certificate to use "
-"for signing and encrypting the SamlResponse."
+#: templates/configForm/provider.html.twig:44
+msgid "Signing of the metadata document is controlled separately by Sign SP metadata."
 msgstr ""
 
-#: templates/configForm/provider.html.twig:61
+#: templates/configForm/provider.html.twig:49
+msgid "When exposure is enabled, metadata is published at:"
+msgstr ""
+
+#: templates/configForm/provider.html.twig:62
 msgid "AcsUrl"
 msgstr ""
 
@@ -1936,7 +1944,7 @@ msgstr ""
 msgid "Save"
 msgstr ""
 
-#: templates/configForm.html.twig:785
+#: templates/configForm.html.twig:854
 msgid ""
 "⚠️ Warning SP metadata exposed! - ROWID: %1$s | CREATED DATE: %2$s | LAST "
 "UPDATED: %3$s"

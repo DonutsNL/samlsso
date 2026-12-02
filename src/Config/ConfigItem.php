@@ -575,12 +575,31 @@ class ConfigItem    //NOSONAR
     {
         return array_merge(
             [
-                ConfigItem::FORMEXPLAIN   => __('If enabled, it will force OneLogin PHPSAML to print status and error messages. Be aware that not all messages might be captured by samlSSO and might therefore not become visible. WARNING: Enabling debug mode will expose the Service Provider metadata publicly.', PLUGIN_NAME),
+                ConfigItem::FORMEXPLAIN   => __('If enabled, OneLogin PHPSAML prints status and error messages, and samlSSO shows extra diagnostic details. Not every toolkit message is captured. Leave this disabled in production. Debug mode does not publish Service Provider metadata.', PLUGIN_NAME),
                 ConfigItem::FORMTITLE     => __('DEBUG', PLUGIN_NAME),
                 ConfigItem::FIELD         => __function__,
                 ConfigItem::VALIDATOR     => __method__,
             ],
             ConfigItem::handleAsBool($var, ConfigEntity::DEBUG)
+        );
+    }
+
+    /**
+     * Validates the public SP metadata exposure flag.
+     *
+     * @param mixed $var Raw input value.
+     * @return array Configuration field definition array.
+     */
+    protected function expose_sp_metadata(mixed $var): array
+    {
+        return array_merge(
+            [
+                ConfigItem::FORMEXPLAIN   => __('If enabled, the public metadata URL returns this service provider EntityDescriptor (ACS, SLO, and signing certificate) so an identity provider can import it. Disable it to stop serving that document. Debug mode does not control this URL.', PLUGIN_NAME),
+                ConfigItem::FORMTITLE     => __('EXPOSE SP METADATA', PLUGIN_NAME),
+                ConfigItem::FIELD         => __function__,
+                ConfigItem::VALIDATOR     => __method__,
+            ],
+            ConfigItem::handleAsBool($var, ConfigEntity::EXPOSE_SP_METADATA)
         );
     }
 

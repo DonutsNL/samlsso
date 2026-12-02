@@ -619,6 +619,52 @@ namespace GlpiPlugin\Samlsso\Tests {
 
             echo "✅ Database Migrations: Verified legacy SAML auths_id namespace upgrade (5 -> 1000005) leaving non-empty user_dn untouched (#189)\n";
         }
+
+        /**
+         * Existing IdPs copy debug into expose_sp_metadata once, when the column is added (#205).
+         *
+         * @return void
+         * @throws \Exception if the column is not added or the backfill does not follow debug.
+         */
+        public function testExposeSpMetadataBackfillFromDebug(): void {
+            global $DB;
+            $DB = new SimpleMockDB();
+            $table = Config::getTable();
+            $DB->mockResponses[$table] = [
+                ['id' => 3, 'debug' => 1],
+                ['id' => 4, 'debug' => 0],
+            ];
+
+            $migration = new InterceptingMigration('1.4.0');
+            Config::install($migration);
+
+            $added = false;
+            foreach ($migration->addFieldCalls as $call) {
+                if ($call['field'] !== 'expose_sp_metadata') {
+                    continue;
+                }
+                $added = true;
+                if ($call['type'] !== 'bool' || ($call['options']['value'] ?? null) !== '0') {
+                    throw new \Exception("expose_sp_metadata must be added as bool with value 0 before backfill.");
+                }
+            }
+            if (!$added) {
+                throw new \Exception("Expected addField for expose_sp_metadata on upgrade.");
+            }
+
+            $copied = [];
+            foreach ($DB->updatedRows as $upd) {
+                if ($upd['table'] !== $table || !array_key_exists('expose_sp_metadata', $upd['data'])) {
+                    continue;
+                }
+                $copied[(int) $upd['where']['id']] = (int) $upd['data']['expose_sp_metadata'];
+            }
+            if (($copied[3] ?? null) !== 1 || ($copied[4] ?? null) !== 0) {
+                throw new \Exception('expose_sp_metadata backfill must copy debug. Got: ' . json_encode($copied));
+            }
+
+            echo "✅ Database Migrations: expose_sp_metadata backfilled from debug (#205)\n";
+        }
     }
 }
 
@@ -634,6 +680,7 @@ namespace {
         $test->testConfigTableMigrationExecution();
         $test->testV140ScimAndLoginStateLegacyCleanup();
         $test->testLegacySamlAuthsIdNamespaceUpgrade();
+        $test->testExposeSpMetadataBackfillFromDebug();
     } catch (\Exception $e) {
         echo "\n❌ Test Failed: " . $e->getMessage() . "\n";
         exit(1);

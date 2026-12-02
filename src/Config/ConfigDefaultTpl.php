@@ -69,6 +69,7 @@ class ConfigDefaultTpl {
                  ConfigEntity::PROXIED          => false,
                  ConfigEntity::STRICT           => true,
                  ConfigEntity::DEBUG            => false,
+                 ConfigEntity::EXPOSE_SP_METADATA => false,
                  ConfigEntity::SP_KEY_SOURCE    => 'db',
                  ConfigEntity::USER_JIT         => true,
                  ConfigEntity::SP_CERTIFICATE   => '',

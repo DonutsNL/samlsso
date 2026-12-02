@@ -2,7 +2,7 @@
 
 [![CodeFactor](https://www.codefactor.io/repository/github/donutsnl/samlsso/badge)](https://www.codefactor.io/repository/github/donutsnl/samlsso)
 [![GLPI Compatibility](https://img.shields.io/badge/GLPI-11%20%7C%2012-green.svg)](https://github.com/DonutsNL/samlsso)
-[![Tests Passing](https://img.shields.io/badge/tests-24%20suites%20passed-brightgreen.svg)](tests/RunAllTests.php)
+[![Tests Passing](https://img.shields.io/badge/tests-25%20suites%20passed-brightgreen.svg)](tests/RunAllTests.php)
 [![GitHub release](https://img.shields.io/github/v/release/DonutsNL/samlsso.svg)](https://github.com/DonutsNL/samlsso/releases)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 

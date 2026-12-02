@@ -82,6 +82,7 @@ class ConfigEntity extends ConfigItem
     public const PROXIED         = 'proxied';                                // Handle proxied responses (X-forwarded-for)
     public const STRICT          = 'strict';                                 // Enforce encryption
     public const DEBUG           = 'debug';                                  // Enable debug logging
+    public const EXPOSE_SP_METADATA = 'expose_sp_metadata';                   // Publish this IdP SP metadata URL
     public const USER_JIT        = 'user_jit';                               // Enable Just In Time user creation
     public const SP_CERTIFICATE  = 'sp_certificate';                         // Service provider certificate
     public const SP_KEY          = 'sp_private_key';                         // Service provider certificate key

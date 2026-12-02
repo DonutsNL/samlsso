@@ -50,6 +50,7 @@ use OneLogin\Saml2\Settings;                                                    
 use GlpiPlugin\Samlsso\Config\ConfigEntity;                                         // Required to fetch requested SAML configuration
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Toolbox;
 
 /**
  *  Responsible to handle any requests for Metadata.
@@ -57,37 +58,74 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class Meta
 {
-    public const STAG  = '<xml><error>';                                            // Prevent repetition
-    public const ETAG  = '</error></xml>';                                          // Prevent repetition
+    public const STAG  = '<xml><error>';
+    public const ETAG  = '</error></xml>';
 
+    /**
+     * Returns SP EntityDescriptor XML for an active, exposed IdP or a generic 404.
+     *
+     * @param Request $request HTTP request; route parameter idpId selects the IdP.
+     * @return Response SP metadata (200) or generic XML error (404).
+     */
     final public function getSPMeta(Request $request): Response
     {
-
-        $id = (filter_var($request->get('idpId'), FILTER_VALIDATE_INT)) ?           // Did we get a valid ID?
-              (int) $request->get('idpId') :                                        // Then assign it
-              -1;                                                                   // Else fall back to -1
-
-        try{                                                                        // If we have an ID then try to build the metadata.
-            $configEntity = new ConfigEntity($id);                                  // ConfigEntity expects/validates datatype INT.
-            if($configEntity->getField(ConfigEntity::DEBUG)){                       // Are we allowed to expose metadata.
-                $samlSettings = new Settings($configEntity->getPhpSamlConfig());    // Get the samlConfig using the provided ID.
-                $metadata = $samlSettings->getSPMetadata();
-                if (!$metadata) {                // Get the Serviceprovider metadata.
-                    $metadata = self::STAG.                                         // Set error if something is wrong
-                                __("Error fetching spMetadata.",PLUGIN_NAME).
-                                self::ETAG;
-                }
-            }else{
-                $metadata = self::STAG.                                             // Set error if something is wrong
-                            __("Invalid id or metadata not exposed.",PLUGIN_NAME).
-                            self::ETAG;
-            }
-        } catch (Exception $e) {
-            $metadata = self::STAG.                                                 // Set error if something is wrong
-                        __("Error fetching config.",PLUGIN_NAME).
-                        self::ETAG;
+        $idpId = filter_var($request->get('idpId'), FILTER_VALIDATE_INT);
+        if ($idpId === false || $idpId < 1) {
+            self::logRefusal('invalid id');
+            return self::notFound();
         }
 
-        return new Response($metadata, 200, ['Content-Type' => 'text/xml']);        // Return the result to the calling object.
+        try {
+            $configEntity = new ConfigEntity($idpId);
+            if (!$configEntity->isValid()) {
+                self::logRefusal('unknown id ' . $idpId);
+                return self::notFound();
+            }
+            if (!$configEntity->isActive() || $configEntity->isDeleted()) {
+                self::logRefusal('inactive or deleted id ' . $idpId);
+                return self::notFound();
+            }
+            if (!(bool) $configEntity->getField(ConfigEntity::EXPOSE_SP_METADATA)) {
+                self::logRefusal('metadata hidden for id ' . $idpId);
+                return self::notFound();
+            }
+
+            $samlSettings = new Settings($configEntity->getPhpSamlConfig());
+            $metadata = $samlSettings->getSPMetadata();
+            if (!is_string($metadata) || $metadata === '') {
+                self::logRefusal('empty metadata for id ' . $idpId);
+                return self::notFound();
+            }
+
+            return new Response($metadata, 200, ['Content-Type' => 'text/xml']);
+        } catch (Exception $e) {
+            self::logRefusal('metadata generation failed for id ' . $idpId . ': ' . $e->getMessage());
+            return self::notFound();
+        }
+    }
+
+    /**
+     * Writes a refusal reason to the plugin error log; HTTP responses stay generic.
+     *
+     * @param string $reason Operator-facing detail for files/_log (not exposed in XML).
+     * @return void
+     */
+    private static function logRefusal(string $reason): void
+    {
+        Toolbox::logInFile(PLUGIN_NAME . '-errors', 'SP metadata refused: ' . $reason . "\n", true);
+    }
+
+    /**
+     * Builds the generic metadata refusal response shared by all failure paths.
+     *
+     * @return Response HTTP 404 with pseudo-XML body and text/xml content type.
+     */
+    private static function notFound(): Response
+    {
+        return new Response(
+            self::STAG . __('Not found.', PLUGIN_NAME) . self::ETAG,
+            404,
+            ['Content-Type' => 'text/xml']
+        );
     }
 }

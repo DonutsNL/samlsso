@@ -23,34 +23,40 @@
                         ) }}
                     </div>
 
-                    <!-- Meta URL -->
                     <div class="mb-3">
-                        {% set metaUrl %}
-                            <div class="btn-group btn-group-sm d-flex">
-                                <input type="text" id="MetaUrl" class="form-control rounded-end-0" name="MetaUrl" value="{{ metaUrl }}" readonly="readonly">
-                                {% if inputfields.debug.value == false %}
-                                    {% set rand = random() %}
-                                    <button type="button" id="meta_warning_{{ rand }}" class="btn btn-outline-secondary">
-                                        <i class="ti ti-alert-triangle"></i>
-                                    </button>
-                                    {% do call('Html::showToolTip', [
-                                        "Debug is disabled, metadata will only be exposed if 'debug' is enabled.",
-                                        {'applyto': 'meta_warning_' ~ rand}
-                                    ]) %}
-                                {% endif %}
-                                <button type="button" id="btn-copy-meta-url" class="btn btn-outline-secondary">
-                                    <i class="ti ti-clipboard-copy disclose"></i>
-                                </button>
-                            </div>
+                        {% set error_helper %}
+                            {% if inputfields.expose_sp_metadata.errors == true %}
+                                <div id="textHelper" class="form-text" style="color:{% if '⚠️' in inputfields.expose_sp_metadata.errors %}rgb(180, 120, 8){% else %}red{% endif %};">{{ inputfields.expose_sp_metadata.errors }}</div>
+                            {% endif %}
                         {% endset %}
-                        {{ fields.field(
-                            'MetaUrl', 
-                            metaUrl, 
-                            __('MetaUrl', plugin),
+                        {% set expose_metadata_url_hint %}
+                            {% if inputfields.expose_sp_metadata.value == true %}
+                                <div class="alert alert-info py-2 px-3 mb-0 mt-2" role="status">
+                                    <div class="small fw-semibold mb-1">{{ __('Give this URL to your identity provider to import SP metadata:', plugin) }}</div>
+                                    <div class="btn-group btn-group-sm d-flex w-100">
+                                        <input type="text" id="MetaUrl" class="form-control font-monospace rounded-end-0" name="MetaUrl" value="{{ metaUrl }}" readonly="readonly" aria-label="{{ __('MetaUrl', plugin) }}">
+                                        <button type="button" id="btn-copy-meta-url" class="btn btn-outline-secondary" title="{{ __('Copy to clipboard', plugin) }}">
+                                            <i class="ti ti-clipboard-copy disclose"></i>
+                                        </button>
+                                    </div>
+                                    <div class="form-text mb-0 mt-1">{{ __('Signing of the metadata document is controlled separately by Sign SP metadata.', plugin) }}</div>
+                                </div>
+                            {% else %}
+                                <p class="form-text text-muted mb-0 mt-2">
+                                    {{ __('When exposure is enabled, metadata is published at:', plugin) }}
+                                    <span class="font-monospace user-select-all d-inline-block mt-1">{{ metaUrl }}</span>
+                                </p>
+                            {% endif %}
+                        {% endset %}
+                        {{ fields.sliderField(
+                            inputfields.expose_sp_metadata.field,
+                            inputfields.expose_sp_metadata.value,
+                            inputfields.expose_sp_metadata.formtitle,
                             {
-                                helper: __('The location of the metadata provider for this service provider (GLPI). The meta location can be used by the identity provider to collect important information from this service provider like what public certificate to use for signing and encrypting the SamlResponse.', plugin),
-                            }
-                        ) }}
+                                'add_field_html': (error_helper ~ expose_metadata_url_hint)|raw,
+                                helper: inputfields.expose_sp_metadata.formexplain,
+                            })
+                        }}
                     </div>
                    
                     <!-- ACS url -->

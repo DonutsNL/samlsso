@@ -1,3 +1,6 @@
+**Unreleased**
+- Decoupled the public SP metadata endpoint from Debug for https://github.com/DonutsNL/samlsso/issues/205: added per-IdP `expose_sp_metadata` (off for new configurations, copied from `debug` on upgrade), serve `GET /front/meta/{idpId}` only when that flag is on for an active IdP, and return the same generic HTTP 404 when the IdP is missing, inactive, deleted, or hidden. Debug now only controls php-saml traces and diagnostic UI. Metadata signing stays on `security_signmetadata`.
+
 **V1.4.0**
 - Promoted `v1.4.0` to official stable release following positive `v1.4.0-rc1` community verification (https://github.com/DonutsNL/samlsso/issues/204): fixed emergency local-login bypass verification between `LoginFlow::interceptBypass()` and `setup.php` using session-bound HMAC-SHA256 proofs (`LoginFlow::hasValidBypassSession()` without storing plaintext secrets in `$_SESSION`), updated `README.md`, removed unpublished `1.3.2` descriptor entry from `samlsso.xml`, aligned ACS helper typo with `main`, and rebuilt `release/samlsso.zip`.
 - Restructured `README.md` for https://github.com/DonutsNL/samlsso/issues/203 to announce `v1.4.0-rc1` (including SCIM 2.0 `Beta`), solicit community testing feedback, and organize Project Wiki, requirements, ADR, and contributor references.
