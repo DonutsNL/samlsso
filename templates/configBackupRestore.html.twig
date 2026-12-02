@@ -55,7 +55,7 @@
     </div>
 </div>
 
-<script>
+<script nonce="{{ csp_nonce() }}">
 document.addEventListener('DOMContentLoaded', function() {
     const fileInput = document.getElementById('samlsso-restore-file');
     const restoreBtn = document.getElementById('samlsso-restore-btn');

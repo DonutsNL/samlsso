@@ -98,6 +98,22 @@ class ConfigForm    //NOSONAR complexity by design.
 
 
     /**
+     * Resolve the GLPI TemplateRenderer singleton and ensure `csp_nonce()` is registered
+     * on older GLPI 11.0 / 12.0 releases prior to 11.0.15 / 12.0.4.
+     *
+     * @return TemplateRenderer
+     */
+    private function getTemplateRenderer(): TemplateRenderer
+    {
+        require_once dirname(__DIR__) . '/compat.php';
+        $renderer = TemplateRenderer::getInstance();
+        if (method_exists($renderer, 'getEnvironment')) {
+            \GlpiPlugin\Samlsso\Compat\samlsso_ensure_twig_csp_nonce($renderer->getEnvironment());
+        }
+        return $renderer;
+    }
+
+    /**
      * Render the Backup & Restore card above the configuration listing.
      *
      * @return void
@@ -108,7 +124,7 @@ class ConfigForm    //NOSONAR complexity by design.
             return;
         }
 
-        TemplateRenderer::getInstance()->display(
+        $this->getTemplateRenderer()->display(
             '@samlsso/configBackupRestore.html.twig',
             [
                 'plugin'      => PLUGIN_NAME,
@@ -1031,7 +1047,7 @@ class ConfigForm    //NOSONAR complexity by design.
             ]
         );
 
-        return TemplateRenderer::getInstance()->render('@samlsso/configForm.html.twig', $tplVars);
+        return $this->getTemplateRenderer()->render('@samlsso/configForm.html.twig', $tplVars);
     }
 
     /**

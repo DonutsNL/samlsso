@@ -100,7 +100,7 @@
                                         </div>
                                     {% endfor %}
                                 </div>
-                                <script>
+                                <script nonce="{{ csp_nonce() }}">
                                 $(function() {
                                     const $checkboxes = $('.samlsso-authn-checkbox-input');
                                     const $noneCheckbox = $('#authn_none');

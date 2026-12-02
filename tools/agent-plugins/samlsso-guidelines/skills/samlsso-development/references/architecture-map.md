@@ -1,8 +1,8 @@
-# samlSSO Architecture, Call-Flow & Test Matrix
+# samlSSO architecture, call-flow & test matrix
 
-## 1. End-to-End Request Lifecycle
+## 1. End-to-end request lifecycle
 
-### A. Unauthenticated Request / Login Screen (`POST_INIT` Hook)
+### A. Unauthenticated request / login screen (`POST_INIT` hook)
 1. **`setup.php` -> `plugin_samlsso_evalAuth()` (`hook.php`)**:
    - Skips CLI (`isCommandLine()`) and excluded paths/user-agents (`Exclude::isExcluded()`).
    - Instantiates `LoginFlow` and calls `LoginFlow::doAuth()`.
@@ -16,7 +16,7 @@
    - Handles SLO logout (`/front/logout` / `SamlSsoController::SLO_ROUTE`), emergency bypass (`interceptBypass()` with `hash_equals`), IdP button clicks (`$_POST[LoginFlow::POSTFIELD]` / `$_GET[LoginFlow::GETFIELD]`), email-domain discovery (`resolveIdpFromLoginForm()`), and single-IdP `enforce_sso` auto-redirect.
    - Dispatches SP-initiated `AuthnRequest` via `LoginFlow::performSamlIdpRequest()`, which refreshes `LOGIN_DATETIME`, registers `SAML_REQUEST_ID`, sets `PHASE_SAML_ACS (2)`, and redirects the browser to the IdP.
 
-### B. Assertion Consumer Service (`POST /plugins/samlsso/front/acs/{idpId}`)
+### B. Assertion consumer service (`POST /plugins/samlsso/front/acs/{idpId}`)
 1. **`SamlSsoController::acs()` (`src/Controller/SamlSsoController.php`) -> `Acs::init()` (`src/LoginFlow/Acs.php`)**:
    - Registered as stateless via `SessionManager::RegisterPluginStatelessPath` in `setup.php:146-147` (alongside `SLO_ROUTE`), causing GLPI Core's `SessionStart::onPostBoot()` to skip `Session::start()` and set `ini_set('session.use_cookies', '0')` so cross-site IdP callbacks never depend on browser cookies surviving the redirect.
    - Enforces HTTP POST method and rejects query-parameter `SAMLResponse`.
@@ -24,7 +24,7 @@
    - Initializes `OneLogin\Saml2\Response` in `Acs::setupSamlResponse()` using `$this->configEntity->getPhpSamlConfig()`.
    - Calls `Acs::fetchRequestState()`:
      - Extracts `InResponseTo` from the XML root.
-     - **Double-Pass Solicited Flow (`ADR 0001`)**: If `InResponseTo` is empty or `LoginState::getSamlRequestId()` is empty (unsolicited / IdP-initiated response), persists the `PHASE_INITIAL (1)` state (`SAML_UNSOLICITED = 1`, `unsolicitedReauthRedirect` trace) and calls `performSamlIdpRequest()` to bounce the browser through a tracked solicited `AuthnRequest` cycle.
+     - **Double-pass solicited flow (`ADR 0001`)**: If `InResponseTo` is empty or `LoginState::getSamlRequestId()` is empty (unsolicited / IdP-initiated response), persists the `PHASE_INITIAL (1)` state (`SAML_UNSOLICITED = 1`, `unsolicitedReauthRedirect` trace) and calls `performSamlIdpRequest()` to bounce the browser through a tracked solicited `AuthnRequest` cycle.
    - Verifies state `idpId === $routeIdpId` (ignoring client `RelayState`).
    - Calls `Acs::assertSaml()`:
      - If `getPhase() === PHASE_TIMED_OUT (7)`, calls `handleRequestTimeout()` (flash error message + redirect to `/index.php?noAuto=1`).
@@ -35,7 +35,7 @@
      - Binds user to `Auth::EXTERNAL` and `auths_id = User::toAuthsId($idpId)` (`1,000,000 + $idpId`, with one-time adoption + stamping of unbound `(Auth::EXTERNAL, 0)` or legacy `(Auth::EXTERNAL, $idpId)` empty-`user_dn` rows), blocks local `Auth::DB_GLPI` / `glpi` / `Auth::LDAP` / `authtype = 0` accounts, and runs JIT or `sync_on_login` (`RuleSamlCollection`).
      - Re-enables cookies (`ini_set('session.use_cookies', 1)`), destroys any transient session, mints a fresh stateful GLPI session (`Session::start()` + `Session::init($auth)` -> `PHASE_GLPI_AUTH (4)`), rebinds the `LoginState` row to the new `session_id()` (`$state->setSessionId()`), and calls `LoginFlow::performBrowserRedirect()` (`HTTP 200 OK` `<meta http-equiv="refresh">`) to reset the browser's cross-site request chain so `session.cookie_samesite = "Strict"` (and `"Lax"`) cookies work seamlessly.
 
-### C. Per-IdP SCIM 2.0 Provisioning (`/plugins/samlsso/front/scim/v2/{idpId}/{subpath}`)
+### C. Per-IdP SCIM 2.0 provisioning (`/plugins/samlsso/front/scim/v2/{idpId}/{subpath}`)
 1. **`SamlSsoController::scim()` -> `ScimRouter::dispatch()` (`src/Scim/ScimRouter.php`)**:
    - Registered as stateless via `SessionManager::registerPluginStatelessPath` (`SamlSsoController::SCIM_ROUTE`) and bypassed in `Exclude::isExcluded()` and `LoginFlow::doAuth()`.
    - `ScimAuthenticator::authenticate()` enforces HTTPS (`$request->isSecure()`), active/valid/enabled `ConfigEntity($idpId)`, optional IPv4/IPv6 CIDR allowlist (`scim_allowed_ips` via `LoginState::resolveClientIp()`), `10/60s` failed-auth rate limiting, and constant-time `hash_equals()` Bearer verification (`db` SHA-256 digest or `env`/`define` >= 32 chars).
@@ -45,9 +45,9 @@
 
 ---
 
-## 2. Production Source to Automated Test Suite Matrix
+## 2. Production source to automated test suite matrix
 
-| Subsystem / Source File(s) | Primary Automated Test Suite(s) |
+| Subsystem / source file(s) | Primary automated test suite(s) |
 | :--- | :--- |
 | `docs/ADR/0000`–`0008`, `CONTRIBUTING.md`, `SKILL.md` | `tests/AdrComplianceTest.php` |
 | `src/LoginFlow/Acs.php` | `tests/AcsTest.php` |

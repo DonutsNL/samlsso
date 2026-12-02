@@ -272,7 +272,7 @@
         </div>
         {% endif %}
 
-        <script>
+        <script nonce="{{ csp_nonce() }}">
         $(function() {
             const scimSourceMeta = {
                 env: {

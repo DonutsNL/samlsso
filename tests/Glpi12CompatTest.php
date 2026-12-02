@@ -182,10 +182,10 @@ namespace GlpiPlugin\Samlsso\Tests {
             }
             if (
                 !preg_match("/define\('PLUGIN_SAMLSSO_MAX_GLPI',\s*'([^']+)'\)/", $setup, $matches)
-                || version_compare($matches[1], '12.0.0', '<')
+                || version_compare($matches[1], '13.0.0', '<=')
             ) {
                 $max = $matches[1] ?? 'undefined';
-                $errors[] = "PLUGIN_SAMLSSO_MAX_GLPI must allow GLPI 12, found '$max'.";
+                $errors[] = "PLUGIN_SAMLSSO_MAX_GLPI must allow GLPI 12 and 13, found '$max'.";
             }
 
             if (!empty($errors)) {
@@ -355,6 +355,93 @@ namespace GlpiPlugin\Samlsso\Tests {
 
             echo "✅ Validated samlsso_webdir() across root, subdirectory, trailing-slash, and GLPI 11 marketplace cases (#207).\n";
         }
+
+        /**
+         * Verify GLPI 11, 12, and 13 version gating plus Twig `csp_nonce()` compatibility
+         * both before GLPI 11.0.15 / 12.0.4 (after ExtensionSet initialization) and when
+         * GLPI Core natively registers `csp_nonce()` (#218).
+         *
+         * @throws \Exception on any version gate or Twig compilation/nonce mismatch.
+         */
+        public function testTwigCspNonceCompatibilityAcrossGlpi11To13(): void
+        {
+            $compatPath = realpath(__DIR__ . '/../src/compat.php');
+            if ($compatPath === false) {
+                throw new \Exception('Could not resolve src/compat.php path.');
+            }
+
+            $versionProbes = [
+                '11.0.0'     => false,
+                '11.0.15'    => false,
+                '12.0.0-dev' => true,
+                '12.0.4'     => true,
+                '13.0.0-dev' => true,
+                '13.0.0'     => true,
+            ];
+
+            foreach ($versionProbes as $glpiVer => $expectedTyped) {
+                $probeCode = sprintf(
+                    'define("GLPI_VERSION", %s); class CommonDBTM {} class CommonDropdown extends CommonDBTM {} class Rule extends CommonDBTM {} require_once %s; echo \GlpiPlugin\Samlsso\Compat\samlsso_glpi12() ? "typed" : "untyped";',
+                    var_export($glpiVer, true),
+                    var_export($compatPath, true)
+                );
+                $probeOut = [];
+                $probeRc = 0;
+                exec('php -r ' . escapeshellarg($probeCode) . ' 2>&1', $probeOut, $probeRc);
+                $actual = trim(implode("\n", $probeOut));
+                $expectedStr = $expectedTyped ? 'typed' : 'untyped';
+                if ($probeRc !== 0 || $actual !== $expectedStr) {
+                    throw new \Exception("GLPI version gate failed for '$glpiVer': expected '$expectedStr', got '$actual' (rc=$probeRc).");
+                }
+            }
+
+            if (class_exists(\Twig\Environment::class) && class_exists(\Twig\Loader\FilesystemLoader::class)) {
+                require_once $compatPath;
+                $templatesDir = realpath(__DIR__ . '/../templates');
+                if ($templatesDir === false) {
+                    throw new \Exception('Could not resolve templates directory.');
+                }
+
+                $legacyLoader = new \Twig\Loader\FilesystemLoader();
+                $legacyLoader->addPath($templatesDir, 'samlsso');
+                $legacyTwig = new \Twig\Environment($legacyLoader);
+                $legacyTwig->addFunction(new \Twig\TwigFunction('__', static fn(string $s): string => $s));
+                $legacyTwig->addFunction(new \Twig\TwigFunction('call', static fn(): string => ''));
+                $legacyTwig->addFilter(new \Twig\TwigFilter('formatted_datetime', static fn($v): string => (string) $v));
+
+                /** Lock ExtensionSet::$initialized = true just like Html::header() does before plugin rendering. */
+                $legacyTwig->getFunctions();
+                \GlpiPlugin\Samlsso\Compat\samlsso_ensure_twig_csp_nonce($legacyTwig);
+
+                $renderedLegacy = $legacyTwig->createTemplate('<script nonce="{{ csp_nonce() }}"></script>')->render();
+                if ($renderedLegacy !== '<script nonce=""></script>') {
+                    throw new \Exception("Expected empty fallback nonce on pre-11.0.15/12.0.4 Twig, got: $renderedLegacy");
+                }
+
+                $tplIterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($templatesDir));
+                foreach ($tplIterator as $tplFile) {
+                    if (!$tplFile->isFile() || $tplFile->getExtension() !== 'twig') {
+                        continue;
+                    }
+                    $source = new \Twig\Source((string) file_get_contents((string) $tplFile->getRealPath()), $tplFile->getFilename());
+                    $legacyTwig->parse($legacyTwig->tokenize($source));
+                }
+
+                $nativeTwig = new \Twig\Environment(new \Twig\Loader\ArrayLoader([
+                    'test.twig' => '<script nonce="{{ csp_nonce() }}"></script>',
+                ]));
+                $nativeTwig->addFunction(new \Twig\TwigFunction('csp_nonce', static fn(): string => 'glpi-native-nonce-9f8e'));
+                $nativeTwig->getFunctions();
+                \GlpiPlugin\Samlsso\Compat\samlsso_ensure_twig_csp_nonce($nativeTwig);
+
+                $renderedNative = $nativeTwig->render('test.twig');
+                if ($renderedNative !== '<script nonce="glpi-native-nonce-9f8e"></script>') {
+                    throw new \Exception("Expected native GLPI csp_nonce() to take precedence on 11.0.15+/12.0.4+/13.0+, got: $renderedNative");
+                }
+            }
+
+            echo "✅ Validated GLPI 11/12/13 version gates and Twig csp_nonce() compatibility across pre-CSP and native-CSP cores (#218).\n";
+        }
     }
 }
 
@@ -371,6 +458,7 @@ namespace {
         $test->testStatelessPathRegistration();
         $test->testRuleSamlRightnameIsRuleLdap();
         $test->testSamlssoWebdirSubdirectoryResolution();
+        $test->testTwigCspNonceCompatibilityAcrossGlpi11To13();
         $test = null;
     } catch (\Exception $e) {
         echo "\n❌ Test Failed: " . $e->getMessage() . "\n";

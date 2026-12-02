@@ -87,18 +87,58 @@ namespace GlpiPlugin\Samlsso\Compat {
 
     if (!function_exists('GlpiPlugin\Samlsso\Compat\samlsso_glpi12')) {
         /**
-         * Tells whether the running GLPI core is version 12 or above.
+         * Tells whether the running GLPI core is version 12 or above (including GLPI 13+).
          *
          * GLPI_VERSION is defined by the core bootstrap
          * (src/autoload/constants.php) long before any plugin class loads. When
          * it is missing (standalone tooling, unit-test shims) the pre-12 untyped
          * shape is assumed, which matches those untyped parents.
          *
-         * @return bool True on GLPI >= 12.0.0.
+         * @return bool True on GLPI >= 12.0.0 (including -dev/rc pre-releases and GLPI 13+).
          */
         function samlsso_glpi12(): bool
         {
-            return defined('GLPI_VERSION') && version_compare((string) GLPI_VERSION, '12.0.0', '>=');
+            if (!defined('GLPI_VERSION')) {
+                return false;
+            }
+            $normalized = (string) preg_replace('/-.*$/', '', (string) GLPI_VERSION);
+            return version_compare($normalized, '12.0.0', '>=');
+        }
+    }
+
+    if (!function_exists('GlpiPlugin\Samlsso\Compat\samlsso_ensure_twig_csp_nonce')) {
+        /**
+         * Ensures the Twig `csp_nonce()` function is resolvable on GLPI < 11.0.15 and < 12.0.4.
+         *
+         * GLPI introduced `csp_nonce()` in 11.0.15 and 12.0.4 (and enforces CSP unconditionally in 13.0).
+         * Because `Html::header()` initializes Twig extensions before plugin controllers render,
+         * calling `$twig->addFunction()` would throw a LogicException on older cores; registering an
+         * undefined-function callback works even after extensions are initialized while leaving GLPI's
+         * native `csp_nonce()` untouched whenever present.
+         *
+         * @param object $twig Twig Environment instance.
+         * @return void
+         */
+        function samlsso_ensure_twig_csp_nonce(object $twig): void
+        {
+            static $registeredIds = [];
+
+            if (!method_exists($twig, 'registerUndefinedFunctionCallback') || !class_exists(\Twig\TwigFunction::class)) {
+                return;
+            }
+
+            $objectId = spl_object_id($twig);
+            if (isset($registeredIds[$objectId])) {
+                return;
+            }
+            $registeredIds[$objectId] = true;
+
+            $twig->registerUndefinedFunctionCallback(static function (string $name) {
+                if ($name === 'csp_nonce') {
+                    return new \Twig\TwigFunction('csp_nonce', static fn(): string => '');
+                }
+                return false;
+            });
         }
     }
 

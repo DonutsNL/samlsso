@@ -236,7 +236,7 @@
         </div>
     </div>
 
-    <script>
+    <script nonce="{{ csp_nonce() }}">
         function performLoggingSearch() {
             var searchInput = document.getElementById('logging-search-input');
             var searchValue = searchInput ? searchInput.value.trim() : '';

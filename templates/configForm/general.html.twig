@@ -125,7 +125,7 @@
                             scrollbar-width: thin;
                         }
                         </style>
-                        <script>
+                        <script nonce="{{ csp_nonce() }}">
                         $(document).ready(function() {
                             var selectEl = $('[name="{{ inputfields.conf_icon.field }}"]');
                             if (!selectEl.length) return;

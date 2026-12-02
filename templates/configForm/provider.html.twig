@@ -330,7 +330,7 @@
                     </div>
                     {% endif %}
 
-                    <script>
+                    <script nonce="{{ csp_nonce() }}">
                     $(function() {
                         const keySourceMeta = {
                             file: {

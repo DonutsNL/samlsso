@@ -169,11 +169,11 @@ namespace GlpiPlugin\Samlsso\Tests {
             $this->readPluginFile('tools/agent-plugins/samlsso-guidelines/skills/samlsso-development/references/deferred-backlog.md');
 
             if (
-                !str_contains($contributing, 'Gate 1 — Pre-Implementation ADR Validation') ||
-                !str_contains($contributing, 'Gate 2 — Post-Implementation Outcome Validation') ||
-                !str_contains($skill, 'Gate 1 — Pre-Implementation ADR Validation') ||
-                !str_contains($skill, 'Gate 2 — Post-Implementation Outcome Validation') ||
-                !str_contains($pluginRules, 'Autonomous Continuous Learning')
+                stripos($contributing, 'Gate 1 — Pre-Implementation ADR Validation') === false ||
+                stripos($contributing, 'Gate 2 — Post-Implementation Outcome Validation') === false ||
+                stripos($skill, 'Gate 1 — pre-implementation ADR validation') === false ||
+                stripos($skill, 'Gate 2 — post-implementation outcome validation') === false ||
+                stripos($pluginRules, 'Autonomous continuous learning') === false
             ) {
                 throw new \Exception('CONTRIBUTING.md, SKILL.md, or rules/AGENTS.md is missing Two-Gate ADR Validation or Autonomous Learning instructions.');
             }
@@ -510,6 +510,7 @@ namespace GlpiPlugin\Samlsso\Tests {
             $baseDir = realpath(__DIR__ . '/..');
             $inlineHandlerRegex = '/\b(?:onclick|onchange|oninput|onsubmit|onload|onerror|onfocus|onblur|onkeydown|onkeyup|onkeypress|onmousedown|onmouseup|onmouseover|onmouseout)\s*=\s*["\']/i';
             $jsUriRegex = '/\b(?:href|src|action)\s*=\s*["\']\s*javascript:/i';
+            $deprecatedCspRegex = '/(?:\bHtml::(?:addConfirmationOnAction|getConfirmationOnActionScript|link|printCleanArray)\s*\(|\$\.globalEval\s*\(|\bshowHideDiv\s*\(|[\'"]on_change[\'"]\s*=>|[\'"]confirmaction[\'"]\s*=>)/';
             $uiScanIterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($baseDir));
             foreach ($uiScanIterator as $scanFile) {
                 if (!$scanFile->isFile()) {
@@ -529,8 +530,18 @@ namespace GlpiPlugin\Samlsso\Tests {
                 if (preg_match($jsUriRegex, $scanContent, $m)) {
                     throw new \Exception("ADR 0006 CSP violation: javascript: URI ({$m[0]}) found in $relPath.");
                 }
+                if (preg_match($deprecatedCspRegex, $scanContent, $m)) {
+                    throw new \Exception("ADR 0006 CSP violation: Deprecated GLPI CSP-incompatible helper ({$m[0]}) found in $relPath.");
+                }
+                if ($isTemplate && preg_match_all('/<script\b[^>]*>/i', $scanContent, $scriptTags)) {
+                    foreach ($scriptTags[0] as $scriptOpenTag) {
+                        if (!preg_match('/\bnonce="\s*\{\{\s*csp_nonce\(\)\s*\}\}\s*"/', $scriptOpenTag)) {
+                            throw new \Exception("ADR 0006 CSP violation: Twig <script> tag missing nonce=\"{{ csp_nonce() }}\" in $relPath: $scriptOpenTag");
+                        }
+                    }
+                }
                 if ($isPhpSrc && preg_match('/<script(?:\s|>)/i', $scanContent)) {
-                    throw new \Exception("ADR 0006 CSP violation: Raw <script> tag found in PHP file $relPath (use a Twig template or Html::scriptBlock()).");
+                    throw new \Exception("ADR 0006 CSP violation: Raw <script> tag found in PHP file $relPath (use a Twig template with csp_nonce() or Html::scriptBlock()).");
                 }
             }
 

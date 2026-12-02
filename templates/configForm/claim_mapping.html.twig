@@ -176,7 +176,7 @@
 
 
         {% if claim_mappings is empty %}
-            <script>
+            <script nonce="{{ csp_nonce() }}">
                 $(function() {
                     addRow('user_field', 'username', 'NameId', '', 1);
                     addRow('user_field', 'email', 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress', '', 1);
@@ -189,7 +189,7 @@
                 });
             </script>
         {% else %}
-            <script>
+            <script nonce="{{ csp_nonce() }}">
                 $(function() {
                     rowCounter = {{ claim_mappings|length }};
                     

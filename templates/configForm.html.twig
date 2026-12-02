@@ -2,7 +2,7 @@
 <!-- https://codeberg.org/QuinQuies/glpisaml/issues/13 -->
 {% import glpi_tpl_macro as fields %}
 
-<script>
+<script nonce="{{ csp_nonce() }}">
     const SamlSsoPopoverManager = {
         activePopoverInstance: null,
         activePopoverEl: null,
@@ -868,7 +868,7 @@
     <input type="hidden" name="id" id="samlsso-forcelogoff-config-id" value="">
 </form>
 
-<script>
+<script nonce="{{ csp_nonce() }}">
 function samlssoForceLogoff(stateId, configId) {
     if (confirm('{{ __("Are you sure you want to disable this user and force logoff?", plugin)|escape("js") }}')) {
         document.getElementById('samlsso-forcelogoff-state-id').value = stateId;

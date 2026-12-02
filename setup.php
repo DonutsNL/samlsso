@@ -58,7 +58,7 @@ global $CFG_GLPI;
 define('PLUGIN_NAME', 'samlsso');                                                               // Plugin name
 define('PLUGIN_SAMLSSO_VERSION', '1.4.1');                                                      // Plugin version
 define('PLUGIN_SAMLSSO_MIN_GLPI', '11.0.0');                                                    // Min required GLPI version
-define('PLUGIN_SAMLSSO_MAX_GLPI', '12.9.99');                                                   // Max GLPI compat version
+define('PLUGIN_SAMLSSO_MAX_GLPI', '13.9.99');                                                   // Max GLPI compat version
 define('PLUGIN_SAMLSSO_LOGEVENTS', 'events');                                                    // specifies log extention
 define('PLUGIN_SAMLSSO_SRCDIR', __DIR__ . '/src');                                              // Location of the main classes
 /**
