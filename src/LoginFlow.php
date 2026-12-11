@@ -185,6 +185,17 @@ class LoginFlow
             return true;
         }
 
+        if (
+            $requestPath !== ''
+            && (
+                LoginState::isStaticAssetRedirect($requestPath)
+                || str_ends_with($requestPath, '/front/css.php')
+                || str_ends_with($requestPath, '/front/locale.php')
+            )
+        ) {
+            return true;
+        }
+
         return str_contains($requestPath, SamlSsoController::ACS_ROUTE)
             || str_contains($requestPath, SamlSsoController::SCIM_ROUTE)
             || str_contains($requestPath, SamlSsoController::META_ROUTE);
@@ -645,16 +656,45 @@ class LoginFlow
                 LoginFlow::PrintFatalLoginError(implode("<br />", $auth->getErrors()));
             }
 
+            $this->recordUserLastLogin($auth);
             Session::init($auth);
         }
 
-        // Update the samlState table with the new sessionId.
-        // so we can keep tracking it after the next redirect.
-        // https://github.com/DonutsNL/samlsso/issues/26
+        /**
+         * Update the LoginState row with the newly minted stateful GLPI session ID
+         * so subsequent requests remain tracked across the post-ACS browser redirect.
+         */
         $state->setSessionId();
 
-        // Dont depend on GLPI core to perform the correct type of redirect.
         $this->performBrowserRedirect();
+    }
+
+    /**
+     * Stamp glpi_users.last_login using the PHP runtime clock before initializing the GLPI session (#213).
+     *
+     * @param GlpiAuth $auth Populated GLPI authentication wrapper.
+     * @return void
+     */
+    private function recordUserLastLogin(GlpiAuth $auth): void
+    {
+        global $DB;
+
+        if (!isset($auth->user) || !is_object($auth->user) || !isset($auth->user->fields) || !is_array($auth->user->fields)) {
+            return;
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $auth->user->fields['last_login'] = $now;
+
+        $loggedInUserId = isset($auth->user->fields[User::USERID]) ? (int) $auth->user->fields[User::USERID] : 0;
+        if (
+            $loggedInUserId > 0 &&
+            is_object($DB) &&
+            method_exists($DB, 'update') &&
+            (!method_exists($DB, 'isReplica') || !$DB->isReplica())
+        ) {
+            $DB->update('glpi_users', ['last_login' => $now], [User::USERID => $loggedInUserId]);
+        }
     }
 
     /**

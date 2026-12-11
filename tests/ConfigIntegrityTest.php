@@ -657,6 +657,14 @@ namespace GlpiPlugin\Samlsso\Tests {
                 if (!str_contains($securityTpl, "'readonly': true") || !str_contains($securityTpl, "'disabled': true")) {
                     throw new \Exception("Expected inactivity_timeout field in security.html.twig to be readonly and disabled");
                 }
+
+                $configFormSrc = (string) file_get_contents(__DIR__ . '/../src/Config/ConfigForm.php');
+                if (substr_count($configFormSrc, 'ConfigEntity::INACTIVITY_TIMEOUT') < 2) {
+                    throw new \Exception('Expected ConfigForm addSamlConfig and updateSamlConfig to exclude ConfigEntity::INACTIVITY_TIMEOUT (#213).');
+                }
+                if (str_contains($configFormSrc, 'ConfigEntity::REQUEST_TIMEOUT, ConfigEntity::INACTIVITY_TIMEOUT')) {
+                    throw new \Exception('Expected ConfigForm exportAllConfigs/restoreAllConfigs to omit read-only ConfigEntity::INACTIVITY_TIMEOUT (#213).');
+                }
             } finally {
                 if ($originalLifetime !== false) {
                     ini_set('session.gc_maxlifetime', (string)$originalLifetime);

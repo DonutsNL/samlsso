@@ -111,7 +111,7 @@ namespace GlpiPlugin\Samlsso\Tests {
                         continue;
                     }
 
-                    if (!preg_match('/@version\s+([0-9\.]+)/', $content, $vMatches)) {
+                    if (!preg_match('/@version\s+([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9._-]+)?)/', $content, $vMatches)) {
                         $errors[] = "$filePath: Missing @version tag in header.";
                         continue;
                     }
@@ -156,6 +156,7 @@ namespace GlpiPlugin\Samlsso\Tests {
             }
 
             $targetVersion = $matches[1];
+            $xmlVersion = (string) preg_replace('/-[A-Za-z0-9._-]+$/', '', $targetVersion);
 
             $xmlPath = $basePath . '/samlsso.xml';
             if (!file_exists($xmlPath)) {
@@ -177,10 +178,10 @@ namespace GlpiPlugin\Samlsso\Tests {
             $versionFound = false;
             if (isset($xml->versions->version)) {
                 foreach ($xml->versions->version as $v) {
-                    if ((string)$v->num === $targetVersion) {
+                    if ((string)$v->num === $xmlVersion) {
                         $downloadUrl = (string)$v->download_url;
-                        if (!str_contains($downloadUrl, "v{$targetVersion}/samlsso.zip")) {
-                            throw new \Exception("samlsso.xml version $targetVersion listed, but download_url is invalid: $downloadUrl");
+                        if (!str_contains($downloadUrl, "v{$xmlVersion}/samlsso.zip")) {
+                            throw new \Exception("samlsso.xml version $xmlVersion listed, but download_url is invalid: $downloadUrl");
                         }
                         $versionFound = true;
                         break;
@@ -189,10 +190,10 @@ namespace GlpiPlugin\Samlsso\Tests {
             }
 
             if (!$versionFound) {
-                throw new \Exception("samlsso.xml is missing a <version> block for version $targetVersion under <versions>.");
+                throw new \Exception("samlsso.xml is missing a <version> block for version $xmlVersion under <versions>.");
             }
 
-            echo "✅ Validated samlsso.xml: Valid XML and version $targetVersion listed with download URL.\n";
+            echo "✅ Validated samlsso.xml: Valid XML and version $xmlVersion listed with download URL.\n";
         }
     }
 }

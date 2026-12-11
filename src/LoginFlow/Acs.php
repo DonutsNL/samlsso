@@ -177,7 +177,7 @@ class Acs extends LoginFlow
             }
             
             $this->setupSamlResponse($samlResponse);
-            $this->fetchRequestState();
+            $this->fetchRequestState($request);
 
             if ((int)$this->state->getIdpId() !== (int)$this->idpId) {
                 $this->printError(
@@ -254,16 +254,22 @@ class Acs extends LoginFlow
     /**
      * Fetch the login request state from the database.
      * If the response is unsolicited or lacks a state-machine-registered request ID,
-     * persist the new session state and redirect the browser back to the IdP to
-     * re-authenticate through the state machine.
+     * verify that the incoming ACS endpoint matches the canonical SP ACS URL (preventing
+     * infinite redirect loops after GLPI 11 -> 12 /marketplace -> /plugins upgrades, #219),
+     * guard against repeated unsolicited bounces on the same state, and redirect back to
+     * the IdP once to complete the double-pass solicited flow.
      *
+     * @param Request|null $request Incoming HTTP request for ACS URL path validation.
      * @return void
      */
-    private function fetchRequestState(): void
+    private function fetchRequestState(?Request $request = null): void
     {
         $inResponseTo = '';
+        $destination = '';
         try {
-            $inResponseTo = $this->samlResponse->getXMLDocument()->documentElement->getAttribute('InResponseTo');
+            $docElement = $this->samlResponse->getXMLDocument()->documentElement;
+            $inResponseTo = (string) $docElement->getAttribute('InResponseTo');
+            $destination = (string) $docElement->getAttribute('Destination');
             if (empty($inResponseTo) && session_id() === '' && !headers_sent()) {
                 session_id(bin2hex(random_bytes(16)));
             }
@@ -277,6 +283,19 @@ class Acs extends LoginFlow
         }
 
         if (empty($inResponseTo) || empty($this->state->getSamlRequestId())) {
+            $this->assertCanonicalAcsEndpointForUnsolicited($request, $destination);
+
+            if ($this->state->getPhase() === LoginState::PHASE_SAML_ACS && $this->state->isUnsolicited()) {
+                $expectedAcsUrl = samlsso_webdir(false) . \GlpiPlugin\Samlsso\Controller\SamlSsoController::ACS_ROUTE . '/' . (int) $this->idpId;
+                $this->printError(
+                    sprintf(
+                        __('The Identity Provider returned a second consecutive SAML response without InResponseTo. Verify that your Identity Provider is configured for SP-initiated SAML and uses the canonical ACS URL: %s', PLUGIN_NAME),
+                        $expectedAcsUrl
+                    ),
+                    __('Samlsso->acs->fetchRequestState->UnsolicitedLoopDetected', PLUGIN_NAME)
+                );
+            }
+
             try {
                 if (session_id() === '' && !headers_sent()) {
                     session_id(bin2hex(random_bytes(16)));
@@ -293,8 +312,71 @@ class Acs extends LoginFlow
                     __('Samlsso->acs->init->LoginState::construct', PLUGIN_NAME)
                 );
             }
+
+            $expectedAcsUrl = samlsso_webdir(false) . \GlpiPlugin\Samlsso\Controller\SamlSsoController::ACS_ROUTE . '/' . (int) $this->idpId;
+            \Toolbox::logInFile(
+                PLUGIN_NAME . PLUGIN_SAMLSSO_LOGEVENTS,
+                sprintf(
+                    "IdP #%d response arrived without matching InResponseTo; initiating solicited re-authentication (expected ACS URL: %s)\n",
+                    (int) $this->idpId,
+                    $expectedAcsUrl
+                )
+            );
             $this->performSamlIdpRequest();
             return;
+        }
+    }
+
+    /**
+     * Fail closed instead of entering an infinite unsolicited redirect loop when an assertion
+     * without InResponseTo arrives at a legacy or non-canonical ACS path (such as /marketplace/samlsso/...
+     * after upgrading from GLPI 11 to GLPI 12, #219).
+     *
+     * @param Request|null $request     Incoming HTTP request.
+     * @param string       $destination Optional SAMLResponse Destination attribute.
+     * @return void
+     */
+    private function assertCanonicalAcsEndpointForUnsolicited(?Request $request, string $destination): void
+    {
+        $expectedWebDir = rtrim(samlsso_webdir(true), '/');
+        if ($expectedWebDir === '') {
+            return;
+        }
+
+        $expectedAcsUrl = samlsso_webdir(false) . \GlpiPlugin\Samlsso\Controller\SamlSsoController::ACS_ROUTE . '/' . (int) $this->idpId;
+        $expectedAcsPath = rtrim((string) (parse_url($expectedAcsUrl, PHP_URL_PATH) ?: ''), '/');
+
+        $receivedPath = '';
+        if ($request !== null) {
+            $receivedPath = rtrim($request->getPathInfo(), '/');
+        }
+        if ($receivedPath === '' && isset($_SERVER['REQUEST_URI']) && is_string($_SERVER['REQUEST_URI'])) {
+            $parsedReqPath = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+            $receivedPath = is_string($parsedReqPath) ? rtrim($parsedReqPath, '/') : '';
+        }
+
+        $destinationPath = '';
+        if ($destination !== '') {
+            $parsedDestPath = parse_url($destination, PHP_URL_PATH);
+            $destinationPath = is_string($parsedDestPath) ? rtrim($parsedDestPath, '/') : '';
+        }
+
+        $requestMismatch = $receivedPath !== '' && !str_starts_with($receivedPath, $expectedWebDir . '/');
+        $destinationMismatch = $destinationPath !== ''
+            && $expectedAcsPath !== ''
+            && $destinationPath !== $expectedAcsPath
+            && !str_starts_with($destinationPath, $expectedWebDir . '/');
+
+        if ($requestMismatch || $destinationMismatch) {
+            $reportedTarget = $destination !== '' ? $destination : $receivedPath;
+            $this->printError(
+                sprintf(
+                    __('SAML response arrived without InResponseTo at non-canonical ACS endpoint "%1$s", while this GLPI instance expects "%2$s". Please update the ACS, SLO, and Metadata URLs in your Identity Provider configuration (note: GLPI 12+ serves plugins under /plugins/samlsso/).', PLUGIN_NAME),
+                    $reportedTarget,
+                    $expectedAcsUrl
+                ),
+                __('Samlsso->acs->fetchRequestState->AcsEndpointMismatch', PLUGIN_NAME)
+            );
         }
     }
 

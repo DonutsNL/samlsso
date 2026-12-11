@@ -12,13 +12,12 @@ This file serves as persistent cross-session memory for:
 When analyzing a reported GitHub issue, check whether it touches any of the files below and propose folding the corresponding improvement into the fix:
 
 - **Issue #202 (environment-agnostic 3-tier smoke testing suite)**: Introduce `tools/smoke/` (`kernel_smoke.php` via `\Glpi\Kernel\Kernel`, `http_smoke.sh` via `curl`, and Playwright browser/CSP smoke tests) configured strictly via CLI args, env vars, or gitignored `.env.smoke.local` (never committing dev hostnames, paths, or credentials to the public repo). Default mode must be read-only / fail-closed (`--mutate` opt-in for throwaway fixtures). Covers live Symfony routes (`meta`, `acs`, `logout` with SLO no-redirect invariant, `scim/v2`), GLPI CLI/schema integrity, `samlSSO.css`, all 8 `ConfigForm` tabs, `SamlSsoPopoverManager`, and `#193` CSP `data-*` handlers.
-- **Issue #204 follow-up (`glpi_users.last_login` & RC version strings)**:
-  - Update `glpi_users.last_login` cleanly on SAML SSO login (since `LoginFlow` calls `Session::init()` directly rather than `Auth::login()`, leaving `last_login = NULL` for SSO users).
-  - For future release candidates, declare `PLUGIN_SAMLSSO_VERSION` as `X.Y.Z-rcN` during pre-release builds so `version_compare('X.Y.Z-rc1', 'X.Y.Z')` triggers GLPI's standard upgrade migration when moving from RC to final without needing `plugin:install -f`.
 
 ---
 
 ## 2. Completed codebase assessment items
+
+- **Issue #213 / #204 follow-up (`1.4.1` `glpi_users.last_login`, read-only `inactivity_timeout` omission & pre-release version strings)**: Stamped `glpi_users.last_login` via `LoginFlow::recordUserLastLogin()` using PHP runtime clock authority before `Session::init($auth)`, excluded read-only `ConfigEntity::INACTIVITY_TIMEOUT` from `ConfigForm` database writes and JSON backup exports, and added optional CLI pre-release version argument support (`./tools/mkzip.sh 1.4.1-bugfix.2`) to `tools/mkzip.sh`.
 
 - **Issue #193 (`1.4.0` GLPI content security policy readiness)**: Replaced all 21 inline `on*` event handler attributes across `logging.html.twig`, `provider.html.twig`, `claim_mapping.html.twig`, and `configForm.html.twig` with `data-*` attributes and delegated event listeners, extracted `ConfigForm::renderBackupRestoreCard()`'s PHP heredoc `<script>` into `templates/configBackupRestore.html.twig` using a Bootstrap 5 confirmation modal, declared `'csp_compliant' => true` in `plugin_version_samlsso()` (`setup.php`), and added automated CSP static enforcement to `ADR 0006` and `tests/AdrComplianceTest.php`.
 

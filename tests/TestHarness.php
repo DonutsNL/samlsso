@@ -68,6 +68,8 @@ namespace OneLogin\Saml2 {
             public static string $mockId = 'MOCK_RESPONSE_ID_123';
             /** @var string Mocks requestId matching (InResponseTo attribute). */
             public static string $mockInResponseTo = 'ONELOGIN_12345';
+            /** @var string Mocks optional Destination attribute on SAMLResponse root element. */
+            public static string $mockDestination = '';
             /** @var ?\Throwable Static throwable mock trigger. */
             public static ?\Throwable $mockThrow = null;
             /** @var ?\Throwable Static throwable mock trigger. */
@@ -148,7 +150,8 @@ namespace OneLogin\Saml2 {
             public function getXMLDocument(): object
             {
                 $inResponseTo = self::$mockInResponseTo;
-                return new class($inResponseTo) {
+                $destination = self::$mockDestination;
+                return new class($inResponseTo, $destination) {
                     /** @var object Document root element wrapper. */
                     public $documentElement;
 
@@ -156,19 +159,24 @@ namespace OneLogin\Saml2 {
                      * Inner XML document constructor.
                      *
                      * @param string $inResponseTo InResponseTo value.
+                     * @param string $destination Destination value.
                      */
-                    public function __construct(string $inResponseTo) {
-                        $this->documentElement = new class($inResponseTo) {
+                    public function __construct(string $inResponseTo, string $destination) {
+                        $this->documentElement = new class($inResponseTo, $destination) {
                             /** @var string InResponseTo value. */
                             private string $inResponseTo;
+                            /** @var string Destination value. */
+                            private string $destination;
 
                             /**
                              * Inner document element constructor.
                              *
                              * @param string $inResponseTo InResponseTo value.
+                             * @param string $destination Destination value.
                              */
-                            public function __construct(string $inResponseTo) {
+                            public function __construct(string $inResponseTo, string $destination) {
                                 $this->inResponseTo = $inResponseTo;
+                                $this->destination = $destination;
                             }
 
                             /**
@@ -180,6 +188,9 @@ namespace OneLogin\Saml2 {
                             public function getAttribute(string $name): string {
                                 if ($name === 'InResponseTo') {
                                     return $this->inResponseTo;
+                                }
+                                if ($name === 'Destination') {
+                                    return $this->destination;
                                 }
                                 return '';
                             }
@@ -415,6 +426,7 @@ namespace GlpiPlugin\Samlsso\LoginFlow {
             public const REALNAME            = 'realname';
             public const FIRSTNAME           = 'firstname';
             public const EMAIL               = '_useremails';
+            public const DEFAULT_EMAIL       = '_default_email';
             public const MOBILE              = 'mobile';
             public const PHONE               = 'phone';
             public const PHONE2              = 'phone2';
@@ -1314,6 +1326,24 @@ namespace GlpiPlugin\Samlsso {
             public function getSafeRedirect(): string
             {
                 return $this->redirect ?? '';
+            }
+
+            /**
+             * Mirror LoginState::isStaticAssetRedirect() in the test mock (#216).
+             *
+             * @param string $redirect Redirect value or request path.
+             * @return bool
+             */
+            public static function isStaticAssetRedirect(string $redirect): bool
+            {
+                $path = parse_url(rawurldecode($redirect), PHP_URL_PATH);
+                if (!is_string($path) || $path === '') {
+                    return false;
+                }
+                return (bool) preg_match(
+                    '/\.(js|mjs|css|map|png|jpe?g|gif|svg|ico|webp|woff2?|ttf|eot|otf)$/i',
+                    $path
+                );
             }
         }
     }

@@ -67,8 +67,14 @@ final class ScimAuthenticator
     /** @var int Maximum failed authentication attempts per (idpId, clientIp) per window. */
     public const MAX_FAILED_AUTH_PER_WINDOW = 10;
 
-    /** @var int Maximum authenticated SCIM requests per idpId per window. */
+    /** @var int Default maximum authenticated SCIM requests per idpId per window. */
     public const MAX_AUTHENTICATED_PER_WINDOW = 600;
+
+    /** @var int Lower bound for server-configured authenticated SCIM requests per window. */
+    public const MIN_AUTHENTICATED_PER_WINDOW = 60;
+
+    /** @var int Upper ceiling for server-configured authenticated SCIM requests per window. */
+    public const MAX_AUTHENTICATED_CEILING = 60000;
 
     /** @var int Sliding window length in seconds. */
     public const RATE_LIMIT_WINDOW_SECONDS = 60;
@@ -78,6 +84,34 @@ final class ScimAuthenticator
 
     /** @var array<string, array{count: int, expires: int}> In-process fallback rate-limit buckets. */
     private static array $localRateBuckets = [];
+
+    /**
+     * Resolve the effective per-IdP authenticated SCIM request limit per 60-second window (#215).
+     *
+     * Supports zero-migration server-level overrides via PHP constant PLUGIN_SAMLSSO_SCIM_RATE_LIMIT
+     * or environment variable SAMLSSO_SCIM_RATE_LIMIT, clamped to [60..60000].
+     *
+     * @return int
+     */
+    public static function getMaxAuthenticatedPerWindow(): int
+    {
+        $raw = null;
+        if (defined('PLUGIN_SAMLSSO_SCIM_RATE_LIMIT')) {
+            $raw = constant('PLUGIN_SAMLSSO_SCIM_RATE_LIMIT');
+        } else {
+            $envVal = getenv('SAMLSSO_SCIM_RATE_LIMIT');
+            if ($envVal !== false && trim((string) $envVal) !== '') {
+                $raw = trim((string) $envVal);
+            }
+        }
+
+        if ($raw === null || (!is_int($raw) && (!is_string($raw) || preg_match('/^-?\d+$/', $raw) !== 1))) {
+            return self::MAX_AUTHENTICATED_PER_WINDOW;
+        }
+
+        $parsed = (int) $raw;
+        return max(self::MIN_AUTHENTICATED_PER_WINDOW, min(self::MAX_AUTHENTICATED_CEILING, $parsed));
+    }
 
     /**
      * Generate a cryptographically random 256-bit SCIM Bearer token and its SHA-256 hex digest.
@@ -193,10 +227,10 @@ final class ScimAuthenticator
         }
 
         /**
-         * 7. Enforce authenticated burst ceiling per IdP (600 requests / 60s).
+         * 7. Enforce authenticated burst ceiling per IdP (default 600 requests / 60s, configurable via server override).
          */
         $reqBucketKey = sprintf('samlsso_scim_req_%d', $idpId);
-        if ($this->incrementBucket($reqBucketKey) > self::MAX_AUTHENTICATED_PER_WINDOW) {
+        if ($this->incrementBucket($reqBucketKey) > self::getMaxAuthenticatedPerWindow()) {
             throw new ScimException(
                 Response::HTTP_TOO_MANY_REQUESTS,
                 'SCIM rate limit exceeded for this Identity Provider.',

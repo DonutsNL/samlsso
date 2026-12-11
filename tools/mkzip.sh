@@ -17,6 +17,8 @@
 
 OLDVERSION='1.4.0'
 NEWVERSION='1.4.1'
+TARGET_VERSION="${1:-$NEWVERSION}"
+SEMVER_REGEX='[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?'
 
 # Figure out what the GLPIpath is.
 FULLPATH=$(readlink -f "$0")
@@ -25,7 +27,18 @@ GLPIPATH="${FULLPATH%$KNOWN_SUFFIX}"
 
 # Verify GLPIPATH points to an directory.
 if [ -d "$GLPIPATH" ]; then
-	find "$GLPIPATH/samlsso" -type f -name "*.php" -not -path "*/vendor/*" -exec sed -i -e "/@version/s/$OLDVERSION/$NEWVERSION/g" -e "/PLUGIN_SAMLSSO_VERSION/s/$OLDVERSION/$NEWVERSION/g" {} +
+	restore_base_version() {
+		if [ "$TARGET_VERSION" != "$NEWVERSION" ]; then
+			find "$GLPIPATH/samlsso" -type f -name "*.php" -not -path "*/vendor/*" -exec sed -i -E \
+				-e "/@version[[:space:]]+/s/${SEMVER_REGEX}/${NEWVERSION}/" \
+				-e "/define\('PLUGIN_SAMLSSO_VERSION'/s/'${SEMVER_REGEX}'/'${NEWVERSION}'/" {} +
+		fi
+	}
+	trap restore_base_version EXIT
+
+	find "$GLPIPATH/samlsso" -type f -name "*.php" -not -path "*/vendor/*" -exec sed -i -E \
+		-e "/@version[[:space:]]+/s/${SEMVER_REGEX}/${TARGET_VERSION}/" \
+		-e "/define\('PLUGIN_SAMLSSO_VERSION'/s/'${SEMVER_REGEX}'/'${TARGET_VERSION}'/" {} +
 
 	# Run automated tests and verify success before release
 	echo "Running automated test suite..."

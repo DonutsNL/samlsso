@@ -76,8 +76,11 @@ final class ScimRouter
      */
     public function dispatch(Request $request, int $idpId, string $scimPath = ''): Response
     {
+        $method = strtoupper($request->getMethod());
+        $trimmedPath = trim($scimPath, '/');
+        $configEntity = null;
+
         try {
-            $method = strtoupper($request->getMethod());
             if (!in_array($method, self::ALLOWED_METHODS, true)) {
                 throw new ScimException(
                     Response::HTTP_METHOD_NOT_ALLOWED,
@@ -92,7 +95,6 @@ final class ScimRouter
 
             $baseScimUrl = $this->resolveBaseScimUrl($request, $idpId);
             $groupPolicy = (string) ($configEntity->getField(ConfigEntity::SCIM_GROUP_POLICY) ?: 'create_scoped');
-            $trimmedPath = trim($scimPath, '/');
             $segments = $trimmedPath === '' ? [] : explode('/', $trimmedPath, 3);
 
             if (empty($segments)) {
@@ -170,13 +172,38 @@ final class ScimRouter
 
             throw new ScimException(Response::HTTP_NOT_FOUND, 'Requested SCIM endpoint does not exist.');
         } catch (ScimException $e) {
+            $status = $e->getHttpStatus();
+            $debugEnabled = ($configEntity !== null && (bool) $configEntity->getField(ConfigEntity::DEBUG));
+            if (($status >= 500 || $debugEnabled) && class_exists('Toolbox') && method_exists('Toolbox', 'logInFile')) {
+                $safePath = '/' . preg_replace('/[\r\n\t]+/', '', $trimmedPath);
+                $scimTypeSuffix = $e->getScimType() !== null ? sprintf(' [%s]', $e->getScimType()) : '';
+                Toolbox::logInFile(
+                    PLUGIN_NAME . PLUGIN_SAMLSSO_LOGEVENTS,
+                    sprintf(
+                        "SCIM HTTP %d%s on %s %s for IdP #%d: %s\n",
+                        $status,
+                        $scimTypeSuffix,
+                        $method,
+                        $safePath,
+                        $idpId,
+                        preg_replace('/[\r\n]+/', ' ', $e->getMessage())
+                    )
+                );
+            }
             return ScimResponseFactory::fromException($e);
         } catch (Throwable $e) {
             if (class_exists('Toolbox') && method_exists('Toolbox', 'logInFile')) {
-                Toolbox::logInFile(
-                    PLUGIN_NAME . PLUGIN_SAMLSSO_LOGEVENTS,
-                    sprintf('Unhandled SCIM exception for IdP #%d: %s' . "\n", $idpId, $e->getMessage())
+                $safePath = '/' . preg_replace('/[\r\n\t]+/', '', $trimmedPath);
+                $logLine = sprintf(
+                    "Unhandled SCIM %s on %s %s for IdP #%d: %s\n",
+                    get_class($e),
+                    $method,
+                    $safePath,
+                    $idpId,
+                    preg_replace('/[\r\n]+/', ' ', $e->getMessage())
                 );
+                Toolbox::logInFile(PLUGIN_NAME . '-errors', $logLine);
+                Toolbox::logInFile(PLUGIN_NAME . PLUGIN_SAMLSSO_LOGEVENTS, $logLine);
             }
             return ScimResponseFactory::error(
                 Response::HTTP_INTERNAL_SERVER_ERROR,

@@ -917,6 +917,64 @@ namespace GlpiPlugin\Samlsso\Tests {
 
             echo "✅ ACS: timed-out SAMLResponse rejected with error message and redirected to /index.php?noAuto=1 (Issue #192)\n";
         }
+
+        /**
+         * Test Issue #219: Unsolicited SAMLResponse posted to legacy /marketplace/samlsso/...
+         * on GLPI 12 (where canonical samlsso_webdir() is /plugins/samlsso/) or repeating a second
+         * unsolicited bounce fails closed with an actionable ACS URL mismatch error instead of looping.
+         */
+        public function testMarketplaceAcsUrlMismatchAndDoubleUnsolicitedLoopAborts(): void {
+            Response::$mockId = 'UNSOLICITED_MARKETPLACE_1';
+            Response::$mockInResponseTo = '';
+            Response::$mockDestination = 'https://glpi.local/marketplace/samlsso/front/acs/5';
+            Response::$mockValid = true;
+
+            $legacyRequest = Request::create('/marketplace/samlsso/front/acs/5', 'POST', [
+                'SAMLResponse' => 'MOCK_SAML_RESPONSE_ASSERTION',
+                'idpId'        => 5,
+            ]);
+
+            $state = new Loginstate();
+            Loginstate::$lastInstance = $state;
+
+            $acs = new TestableAcs();
+            TestableAcs::$lastError = [];
+            try {
+                $acs->init($legacyRequest);
+                throw new \Exception("Acs should have failed closed on /marketplace -> /plugins ACS URL mismatch (#219).");
+            } catch (\Exception $e) {
+                if (!str_contains($e->getMessage(), 'non-canonical ACS endpoint')) {
+                    throw new \Exception("Expected non-canonical ACS endpoint error (#219), got: " . $e->getMessage());
+                }
+            } finally {
+                Response::$mockDestination = '';
+            }
+
+            /** Second consecutive unsolicited response on an already-unsolicited PHASE_SAML_ACS state must also halt. */
+            $loopState = new Loginstate();
+            $loopState->setIdpId(5);
+            $loopState->setPhase(Loginstate::PHASE_SAML_ACS);
+            $loopState->setUnsolicited(true);
+            $loopState->setRequestId('');
+            Loginstate::$lastInstance = $loopState;
+
+            $canonicalRequest = Request::create('/plugins/samlsso/front/acs/5', 'POST', [
+                'SAMLResponse' => 'MOCK_SAML_RESPONSE_ASSERTION',
+                'idpId'        => 5,
+            ]);
+
+            TestableAcs::$lastError = [];
+            try {
+                (new TestableAcs())->init($canonicalRequest);
+                throw new \Exception("Acs should have halted second consecutive unsolicited bounce.");
+            } catch (\Exception $e) {
+                if (!str_contains($e->getMessage(), 'second consecutive SAML response without InResponseTo')) {
+                    throw new \Exception("Expected unsolicited loop detection error, got: " . $e->getMessage());
+                }
+            }
+
+            echo "✅ ACS: GLPI 11->12 /marketplace ACS URL mismatch and unsolicited loop guard verified (Issue #219)\n";
+        }
     }
 }
 
@@ -934,6 +992,7 @@ namespace {
             \GlpiPlugin\Samlsso\Loginstate::$mockPhases = null;
             \OneLogin\Saml2\Response::$mockThrow = null;
             \OneLogin\Saml2\Response::$mockIsValidThrow = null;
+            \OneLogin\Saml2\Response::$mockDestination = '';
             \OneLogin\Saml2\Response::$mockValid = true;
             \OneLogin\Saml2\Settings::$mockThrow = null;
             \OneLogin\Saml2\Utils::$mockThrow = null;
@@ -968,6 +1027,7 @@ namespace {
         $runTest('testCustomIdpRelayStateIsIgnoredAndPermitted');
         $runTest('testProxiedEnablesProxyVarsOnAcs');
         $runTest('testRequestTimeoutRedirectsToLoginWithNoAuto');
+        $runTest('testMarketplaceAcsUrlMismatchAndDoubleUnsolicitedLoopAborts');
         $runTest('testPhaseErrorTransitionOnFailure');
         $runTest('testIdpInitiatedUnsolicitedLogin');
         $runTest('testSuccessfulAcsLogin');

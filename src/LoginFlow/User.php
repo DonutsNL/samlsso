@@ -75,6 +75,7 @@ class User
     public const REALNAME           = 'realname';
     public const FIRSTNAME          = 'firstname';
     public const EMAIL              = '_useremails';
+    public const DEFAULT_EMAIL      = '_default_email';
     public const MOBILE             = 'mobile';
     public const PHONE              = 'phone';
     public const PHONE2             = 'phone2';
@@ -192,22 +193,61 @@ class User
         $expectedAuthsId = self::toAuthsId($idpId);
         $allowEmailLinking = (bool)$configEntity->getField(ConfigEntity::SYNC_ON_LOGIN);
 
-        $candidates = $this->findCandidateUsers($name, $email, $allowEmailLinking);
+        $localAuthType = class_exists('\Auth') && defined('\Auth::DB_GLPI') ? \Auth::DB_GLPI : self::AUTHTYPE_LOCAL;
+        $externalAuthType = class_exists('\Auth') && defined('\Auth::EXTERNAL') ? \Auth::EXTERNAL : 4;
+
+        if (strtolower(trim($name)) === 'glpi') {
+            LoginFlow::PrintFatalLoginError(
+                sprintf(
+                    __("User account '%s' uses local GLPI authentication and cannot be linked or accessed via SAML SSO.", PLUGIN_NAME),
+                    $name
+                )
+            );
+        }
+
+        $rawCandidates = $this->findCandidateUsers($name, $email, $allowEmailLinking);
+        $candidates = [];
+        foreach ($rawCandidates as $candId => $candidate) {
+            $candName = (string)($candidate[User::NAME] ?? '');
+            if (strtolower(trim($candName)) === 'glpi') {
+                LoginFlow::PrintFatalLoginError(
+                    sprintf(
+                        __("User account '%s' uses local GLPI authentication and cannot be linked or accessed via SAML SSO.", PLUGIN_NAME),
+                        $candName
+                    )
+                );
+            }
+
+            $candDeleted = (int)($candidate[User::DELETED] ?? 0) === 1;
+            $candAuthtype = (int)($candidate[User::AUTHTYPE] ?? 0);
+            $candAuthsId = (int)($candidate[User::AUTHS_ID] ?? 0);
+            $candUserDn = trim((string)($candidate[User::USER_DN] ?? ''));
+            $isSameIdpRow = $candAuthtype === $externalAuthType
+                && ($candAuthsId === $expectedAuthsId || ($candAuthsId === $idpId && $candUserDn === ''));
+
+            /**
+             * Exclude soft-deleted trashbin rows belonging to local, LDAP, unbound, or foreign sources
+             * so retired non-SAML accounts do not block active SAML users or fresh JIT creation (#212),
+             * while preserving soft-deleted rows bound to this IdP so they hit the explicit trashbin notice.
+             */
+            if ($candDeleted && !$isSameIdpRow) {
+                continue;
+            }
+            $candidates[$candId] = $candidate;
+        }
+
         if (empty($candidates)) {
             return $this->performJIT($userFields, $configEntity, $state);
         }
 
-        $localAuthType = class_exists('\Auth') && defined('\Auth::DB_GLPI') ? \Auth::DB_GLPI : self::AUTHTYPE_LOCAL;
-        $externalAuthType = class_exists('\Auth') && defined('\Auth::EXTERNAL') ? \Auth::EXTERNAL : 4;
-
         /**
-         * First pass across all candidate rows: fail closed immediately if any matching
-         * username or email belongs to a local DB_GLPI account or the built-in 'glpi' super-admin.
+         * First pass across active/own-IdP candidate rows: fail closed immediately if any matching
+         * username or email belongs to an active local DB_GLPI account or the built-in 'glpi' super-admin.
          */
         foreach ($candidates as $candidate) {
             $candAuthtype = (int)($candidate[User::AUTHTYPE] ?? 0);
             $candName = (string)($candidate[User::NAME] ?? '');
-            if ($candAuthtype === $localAuthType || strtolower($candName) === 'glpi') {
+            if ($candAuthtype === $localAuthType || strtolower(trim($candName)) === 'glpi') {
                 LoginFlow::PrintFatalLoginError(
                     sprintf(
                         __("User account '%s' uses local GLPI authentication and cannot be linked or accessed via SAML SSO.", PLUGIN_NAME),
@@ -634,25 +674,17 @@ class User
             }
         }
 
-        $emailExists = false;
-        if (isset($userFields[User::EMAIL][0])) {
-            $newEmail = $userFields[User::EMAIL][0];
+        $emailPlan = ['payload' => [], 'change' => null];
+        if (isset($userFields[User::EMAIL][0]) && is_string($userFields[User::EMAIL][0])) {
+            $newEmail = trim($userFields[User::EMAIL][0]);
             $syncFieldsEvaluated['user_field: email'] = $newEmail;
-            $existingEmails = [];
-            global $DB;
-            $emailsFromDb = $DB->request([
-                'FROM'  => 'glpi_useremails',
-                'WHERE' => [User::USERSID => (int)$user->fields[User::USERID]]
-            ]);
-            foreach ($emailsFromDb as $emailRow) {
-                if (isset($emailRow['email'])) {
-                    $existingEmails[] = strtolower($emailRow['email']);
-                }
-            }
-            if (!in_array(strtolower($newEmail), $existingEmails)) {
-                $changes[] = "email added: '$newEmail'";
-            } else {
-                $emailExists = true;
+            $emailPlan = self::buildGlpiEmailUpdateInput(
+                (int)$user->fields[User::USERID],
+                [$newEmail],
+                false
+            );
+            if ($emailPlan['change'] !== null) {
+                $changes[] = $emailPlan['change'];
             }
         }
 
@@ -690,8 +722,9 @@ class User
             unset($updateFields[$protectedField]);
         }
 
-        if ($emailExists) {
-            unset($updateFields[User::EMAIL]);
+        unset($updateFields[User::EMAIL], $updateFields[User::DEFAULT_EMAIL]);
+        foreach ($emailPlan['payload'] as $emailKey => $emailVal) {
+            $updateFields[$emailKey] = $emailVal;
         }
 
         $updateFields = self::stripSyntheticRuleFields($updateFields);
@@ -700,6 +733,167 @@ class User
             $user->update(self::sanitizeInput($updateFields));
         }
         $this->runRulesEngine((int)$user->fields[User::USERID], $userFields, $state);
+    }
+
+    /**
+     * Build a GLPI Core User::updateUserEmails()-compatible payload (_useremails keyed by
+     * positive glpi_useremails.id for existing rows and negative indices for new rows,
+     * paired with _default_email) so email updates never trigger duplicate-key errors (#214)
+     * and SAML primary email changes promote the active IdP address to default (#208).
+     *
+     * @param int                $userId        Target GLPI user ID.
+     * @param array<int, string> $desiredEmails Ordered target email addresses (index 0 = primary/default).
+     * @param bool               $replaceAll    True to synchronize the full list (SCIM PUT/PATCH);
+     *                                          false to add/promote index 0 while retaining older addresses as secondary.
+     * @return array{payload: array<string, mixed>, change: string|null}
+     */
+    public static function buildGlpiEmailUpdateInput(int $userId, array $desiredEmails, bool $replaceAll): array
+    {
+        global $DB;
+
+        $normalizedDesired = [];
+        $seenLower = [];
+        foreach ($desiredEmails as $rawEmail) {
+            if (!is_string($rawEmail)) {
+                continue;
+            }
+            $trimmed = trim($rawEmail);
+            if ($trimmed === '' || filter_var($trimmed, FILTER_VALIDATE_EMAIL) === false) {
+                continue;
+            }
+            $lower = strtolower($trimmed);
+            if (!isset($seenLower[$lower])) {
+                $seenLower[$lower] = true;
+                $normalizedDesired[] = $trimmed;
+            }
+        }
+
+        if ($userId <= 0 || empty($normalizedDesired)) {
+            return ['payload' => [], 'change' => null];
+        }
+
+        $existingRows = [];
+        $existingByLower = [];
+        if ($DB !== null && method_exists($DB, 'request')) {
+            $iterator = $DB->request([
+                'FROM'  => 'glpi_useremails',
+                'WHERE' => [self::USERSID => $userId],
+            ]);
+            $firstSeen = false;
+            foreach ($iterator as $row) {
+                if (!is_array($row) || !isset($row['email'])) {
+                    continue;
+                }
+                $addr = trim((string)$row['email']);
+                if ($addr === '') {
+                    continue;
+                }
+                $rowId = (int)($row['id'] ?? 0);
+                $isDefault = array_key_exists('is_default', $row)
+                    ? ((int)$row['is_default'] === 1)
+                    : !$firstSeen;
+                $firstSeen = true;
+
+                $entry = [
+                    'id'         => $rowId,
+                    'email'      => $addr,
+                    'is_default' => $isDefault,
+                ];
+                $existingRows[] = $entry;
+                $lowerAddr = strtolower($addr);
+                if (!isset($existingByLower[$lowerAddr])) {
+                    $existingByLower[$lowerAddr] = $entry;
+                }
+            }
+        }
+
+        if (!$replaceAll) {
+            $primaryEmail = $normalizedDesired[0];
+            $primaryLower = strtolower($primaryEmail);
+            if (isset($existingByLower[$primaryLower])) {
+                $matched = $existingByLower[$primaryLower];
+                if ($matched['is_default']) {
+                    return ['payload' => [], 'change' => null];
+                }
+                if ($matched['id'] > 0) {
+                    return [
+                        'payload' => [
+                            self::EMAIL         => [$matched['id'] => $matched['email']],
+                            self::DEFAULT_EMAIL => $matched['id'],
+                        ],
+                        'change' => "email promoted to default: '$primaryEmail'",
+                    ];
+                }
+                return ['payload' => [], 'change' => null];
+            }
+
+            return [
+                'payload' => [
+                    self::EMAIL         => [-1 => $primaryEmail],
+                    self::DEFAULT_EMAIL => -1,
+                ],
+                'change' => "email added: '$primaryEmail'",
+            ];
+        }
+
+        if (count($existingRows) === count($normalizedDesired)) {
+            $allMatch = true;
+            foreach ($normalizedDesired as $idx => $targetEmail) {
+                $targetLower = strtolower($targetEmail);
+                if (!isset($existingByLower[$targetLower])) {
+                    $allMatch = false;
+                    break;
+                }
+                $matchedRow = $existingByLower[$targetLower];
+                $expectedDefault = ($idx === 0);
+                if ($matchedRow['email'] !== $targetEmail || $matchedRow['is_default'] !== $expectedDefault) {
+                    $allMatch = false;
+                    break;
+                }
+            }
+            if ($allMatch) {
+                return ['payload' => [], 'change' => null];
+            }
+        }
+
+        $userEmailsMap = [];
+        $defaultKey = null;
+        $keptIds = [];
+        $nextNewKey = -1;
+
+        foreach ($normalizedDesired as $idx => $targetEmail) {
+            $targetLower = strtolower($targetEmail);
+            if (isset($existingByLower[$targetLower]) && $existingByLower[$targetLower]['id'] > 0) {
+                $rowId = $existingByLower[$targetLower]['id'];
+                $userEmailsMap[$rowId] = $targetEmail;
+                $keptIds[$rowId] = true;
+                if ($idx === 0) {
+                    $defaultKey = $rowId;
+                }
+            } else {
+                $newKey = $nextNewKey;
+                $nextNewKey--;
+                $userEmailsMap[$newKey] = $targetEmail;
+                if ($idx === 0) {
+                    $defaultKey = $newKey;
+                }
+            }
+        }
+
+        foreach ($existingRows as $existingRow) {
+            $existingId = $existingRow['id'];
+            if ($existingId > 0 && !isset($keptIds[$existingId])) {
+                $userEmailsMap[$existingId] = '';
+            }
+        }
+
+        return [
+            'payload' => [
+                self::EMAIL         => $userEmailsMap,
+                self::DEFAULT_EMAIL => $defaultKey,
+            ],
+            'change' => 'scim_emails_synced',
+        ];
     }
 
     /**
@@ -949,13 +1143,19 @@ class User
      */
     private function updateUserDefaults(array $update): void
     {
-        $userDefaults = $this->buildUserDefaultsPayload($update);
-        if (count($userDefaults) <= 1) {
+        if (!isset($update[User::USERSID])) {
             return;
         }
 
         $user = new glpiUser();
-        if ($user->getFromDB((int) $userDefaults[User::USERID]) && $this->userDefaultsMatchCurrent($user, $userDefaults)) {
+        $loaded = $user->getFromDB((int) $update[User::USERSID]);
+
+        $userDefaults = $this->buildUserDefaultsPayload($update, $loaded ? $user : null);
+        if (count($userDefaults) <= 1) {
+            return;
+        }
+
+        if ($loaded && $this->userDefaultsMatchCurrent($user, $userDefaults)) {
             Toolbox::logInFile(
                 PLUGIN_NAME . PLUGIN_SAMLSSO_LOGEVENTS,
                 __('Jit user defaults already match current settings', PLUGIN_NAME) . "\n"
@@ -971,28 +1171,42 @@ class User
 
     /**
      * Build the filtered User update payload for default preferences and profile/entity/group settings.
+     * Explicit default actions (_profiles_id_default, _entities_id_default, groups_id) always apply,
+     * whereas authorization assignment actions (profiles_id, entities_id, specific_groups_id) only seed
+     * initial defaults when the user does not already hold an active default (#214).
      *
-     * @param array $update JIT rule output array.
+     * @param array         $update       JIT rule output array.
+     * @param glpiUser|null $existingUser Currently persisted GLPI user record, if loaded.
      * @return array Payload keyed by glpi_users column names including User::USERID.
      */
-    private function buildUserDefaultsPayload(array $update): array
+    private function buildUserDefaultsPayload(array $update, ?glpiUser $existingUser = null): array
     {
         $userId = $update[User::USERSID];
         $userDefaults = [User::USERID => $userId];
 
+        $currentProfileId = $existingUser !== null ? (int) ($existingUser->fields[User::PROFILESID] ?? 0) : 0;
+        $currentGroupId = $existingUser !== null ? (int) ($existingUser->fields[User::GROUPID] ?? 0) : 0;
+
+        $resolvedDefaultGroup = $update[User::GROUPID]
+            ?? ($currentGroupId <= 0 ? ($update[User::GROUP_DEFAULT] ?? null) : null);
+        $resolvedDefaultEntity = $update[User::ENTITY_DEFAULT]
+            ?? ($currentProfileId <= 0 ? ($update[User::ENTITY_ID] ?? null) : null);
+        $resolvedDefaultProfile = $update[User::PROFILE_DEFAULT]
+            ?? ($currentProfileId <= 0 ? ($update[User::PROFILESID] ?? null) : null);
+
         $fallbackSettings = [
             User::GROUPID => [
-                'value'   => $update[User::GROUPID] ?? $update[User::GROUP_DEFAULT] ?? null,
+                'value'   => $resolvedDefaultGroup,
                 'found'   => __('JIT found default groupID: %s for userId: %s', PLUGIN_NAME),
                 'skipped' => __('Jit didnt find a default GroupID to assign, skipping', PLUGIN_NAME),
             ],
             User::ENTITY_ID => [
-                'value'   => $update[User::ENTITY_DEFAULT] ?? $update[User::ENTITY_ID] ?? null,
+                'value'   => $resolvedDefaultEntity,
                 'found'   => __('JIT found default entityID: %s for userId: %s', PLUGIN_NAME),
                 'skipped' => __('Jit didnt find a default EntityId to assign, skipping', PLUGIN_NAME),
             ],
             User::PROFILESID => [
-                'value'   => $update[User::PROFILE_DEFAULT] ?? $update[User::PROFILESID] ?? null,
+                'value'   => $resolvedDefaultProfile,
                 'found'   => __('JIT found default profileID: %s for userId: %s', PLUGIN_NAME),
                 'skipped' => __('Jit didnt find a default ProfileId to assign, skipping', PLUGIN_NAME),
             ],

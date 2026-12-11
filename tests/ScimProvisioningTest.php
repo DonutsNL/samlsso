@@ -33,7 +33,7 @@
  * ------------------------------------------------------------------------
  *
  *  @package    samlSSO
- *  @version    1.4.1
+ *  @version    1.4.1-bugfix.2
  *  @author     Chris Gralike
  *  @copyright  Copyright (c) 2024 by Chris Gralike
  *  @license    GPLv3+
@@ -50,6 +50,7 @@ namespace GlpiPlugin\Samlsso\Tests {
     require_once __DIR__ . '/Shims.php';
     require_once __DIR__ . '/../src/RuleSaml.php';
     require_once __DIR__ . '/../src/LoginState.php';
+    require_once __DIR__ . '/../src/LoginFlow/User.php';
     require_once __DIR__ . '/TestHarness.php';
 
     use GlpiPlugin\Samlsso\Config\ConfigEntity;
@@ -258,7 +259,8 @@ namespace GlpiPlugin\Samlsso\Tests {
         }
 
         /**
-         * Emulate GLPI User::update() with _useremails synchronization.
+         * Emulate GLPI User::update() with authentic User::updateUserEmails() ID-keyed contract
+         * and UNIQUE KEY unicity (users_id, email) enforcement (#214).
          *
          * @param array<string, mixed> $input
          * @return bool
@@ -270,18 +272,58 @@ namespace GlpiPlugin\Samlsso\Tests {
                 return false;
             }
             if (isset($input['_useremails']) && is_array($input['_useremails'])) {
-                $this->db->delete('glpi_useremails', ['users_id' => $id]);
-                foreach (array_values($input['_useremails']) as $idx => $email) {
-                    if (is_string($email) && $email !== '') {
+                $defaultKey = $input['_default_email'] ?? null;
+                foreach ($input['_useremails'] as $emailId => $rawEmail) {
+                    $email = trim((string) $rawEmail);
+                    $existingRow = null;
+                    if (is_int($emailId) && $emailId > 0) {
+                        $rowIter = $this->db->request([
+                            'FROM'  => 'glpi_useremails',
+                            'WHERE' => ['id' => $emailId, 'users_id' => $id],
+                        ]);
+                        if (count($rowIter) > 0) {
+                            $existingRow = $rowIter->current();
+                        }
+                    }
+
+                    if ($existingRow !== null) {
+                        if ($email === '') {
+                            $this->db->delete('glpi_useremails', ['id' => $emailId]);
+                        } else {
+                            $isDef = ($defaultKey !== null && (string) $defaultKey === (string) $emailId) ? 1 : 0;
+                            if ($isDef === 1) {
+                                $this->db->update('glpi_useremails', ['is_default' => 0], ['users_id' => $id]);
+                            }
+                            $this->db->update('glpi_useremails', [
+                                'email'      => $email,
+                                'is_default' => $isDef,
+                            ], ['id' => $emailId]);
+                        }
+                    } elseif ($email !== '') {
+                        $dupIter = $this->db->request([
+                            'FROM'  => 'glpi_useremails',
+                            'WHERE' => ['users_id' => $id, 'email' => $email],
+                        ]);
+                        if (count($dupIter) > 0) {
+                            throw new \RuntimeException(sprintf(
+                                "MySQL statement error: Duplicate entry '%d-%s' for key 'unicity' (1062)",
+                                $id,
+                                $email
+                            ));
+                        }
+                        $isDef = ($defaultKey !== null && (string) $defaultKey === (string) $emailId) ? 1 : 0;
+                        if ($isDef === 1) {
+                            $this->db->update('glpi_useremails', ['is_default' => 0], ['users_id' => $id]);
+                        }
                         $this->db->insert('glpi_useremails', [
                             'users_id'   => $id,
                             'email'      => $email,
-                            'is_default' => $idx === 0 ? 1 : 0,
+                            'is_default' => $isDef,
                         ]);
                     }
                 }
             }
-            unset($input['id'], $input['_extauth'], $input['_useremails']);
+            unset($input['id'], $input['_extauth'], $input['_useremails'], $input['_default_email']);
             $input['date_mod'] = date('Y-m-d H:i:s');
             return $this->db->update('glpi_users', $input, ['id' => $id]);
         }
@@ -812,6 +854,93 @@ namespace GlpiPlugin\Samlsso\Tests {
 
             echo "✅ SCIM Provisioning: Group policies (create_scoped, link_existing, disabled), dynamic membership preservation, and /Bulk 501 verified\n";
         }
+
+        /**
+         * Test 6: SCIM PUT /Users/{id} email ID-keying (#214) and soft-deleted non-IdP collision exclusion (#212).
+         *
+         * @return void
+         */
+        public function testPutUserEmailKeyingAndSoftDeletedTrashbinExclusion(): void
+        {
+            $this->bootScimWorld();
+
+            /** 1. Repeated PUT /Users/50 with unchanged email and active=false must not throw 1062 duplicate key (#214). */
+            $putSameEmail = $this->callScim('PUT', '/Users/50', [
+                'schemas'    => [ScimDiscoveryService::SCHEMA_CORE_USER],
+                'userName'   => 'jit.existing@example.org',
+                'externalId' => 'put-oid-50',
+                'active'     => false,
+                'name'       => ['givenName' => 'JitUpdated', 'familyName' => 'Existing'],
+                'emails'     => [['value' => 'jit.existing@example.org', 'primary' => true]],
+            ]);
+            $this->assertEquals(200, $putSameEmail->getStatusCode(), 'PUT /Users/50 with existing email must return 200 OK.');
+            $putBody = json_decode((string) $putSameEmail->getContent(), true);
+            $this->assertTrue($putBody['active'] === false, 'PUT /Users/50 active=false deprovisioning must succeed.');
+
+            /** 2. PUT /Users/50 replacing primary email and adding secondary email updates glpi_useremails cleanly. */
+            $putNewEmails = $this->callScim('PUT', '/Users/50', [
+                'schemas'    => [ScimDiscoveryService::SCHEMA_CORE_USER],
+                'userName'   => 'jit.existing@example.org',
+                'externalId' => 'put-oid-50',
+                'active'     => true,
+                'name'       => ['givenName' => 'JitUpdated', 'familyName' => 'Existing'],
+                'emails'     => [
+                    ['value' => 'jit.renamed@example.org', 'primary' => true],
+                    ['value' => 'jit.alias@example.org', 'primary' => false],
+                ],
+            ]);
+            $this->assertEquals(200, $putNewEmails->getStatusCode(), 'PUT /Users/50 replacing email list must return 200 OK.');
+            $emailRows = iterator_to_array($this->stateDb->request([
+                'FROM'  => 'glpi_useremails',
+                'WHERE' => ['users_id' => 50],
+            ]));
+            $this->assertEquals(2, count($emailRows), 'Old removed email must be deleted and two new SCIM emails persisted.');
+            $defaults = array_values(array_filter($emailRows, static fn(array $r): bool => (int) ($r['is_default'] ?? 0) === 1));
+            $this->assertEquals(1, count($defaults), 'Exactly one email must carry is_default = 1.');
+            $this->assertEquals('jit.renamed@example.org', $defaults[0]['email'] ?? '');
+
+            /** 3. Soft-deleted local DB_GLPI account in trashbin (#212) must not block SCIM POST /Users or PUT /Users/{id}. */
+            $this->stateDb->insert('glpi_users', [
+                'id'         => 88,
+                'name'       => 'retired.local@example.org',
+                'authtype'   => 1,
+                'auths_id'   => 0,
+                'is_active'  => 0,
+                'is_deleted' => 1,
+            ]);
+            $this->stateDb->insert('glpi_useremails', [
+                'id'         => 88,
+                'users_id'   => 88,
+                'email'      => 'shared.trash@example.org',
+                'is_default' => 1,
+            ]);
+
+            $postWithTrashCollision = $this->callScim('POST', '/Users', [
+                'schemas'  => [ScimDiscoveryService::SCHEMA_CORE_USER],
+                'userName' => 'retired.local@example.org',
+                'active'   => true,
+                'emails'   => [['value' => 'shared.trash@example.org', 'primary' => true]],
+            ]);
+            $this->assertEquals(201, $postWithTrashCollision->getStatusCode(), 'Soft-deleted local user in trashbin must not block SCIM POST /Users (#212).');
+
+            /** Soft-deleted user owned by this same IdP #5 MUST still fail closed with 409 Conflict. */
+            $this->stateDb->insert('glpi_users', [
+                'id'         => 89,
+                'name'       => 'trashed.ownidp@example.org',
+                'authtype'   => 4,
+                'auths_id'   => SamlUser::toAuthsId(5),
+                'is_active'  => 0,
+                'is_deleted' => 1,
+            ]);
+            $ownTrashPost = $this->callScim('POST', '/Users', [
+                'schemas'  => [ScimDiscoveryService::SCHEMA_CORE_USER],
+                'userName' => 'trashed.ownidp@example.org',
+                'active'   => true,
+            ]);
+            $this->assertEquals(409, $ownTrashPost->getStatusCode(), 'Soft-deleted own-IdP user must still return 409 Conflict.');
+
+            echo "✅ SCIM Provisioning: PUT /Users/{id} UserEmail ID-keying (#214) and trashbin collision rules (#212) verified\n";
+        }
     }
 }
 
@@ -823,6 +952,7 @@ namespace {
         $test->testJitAdoptionAndFailClosedAccountIsolation();
         $test->testImmediateDeactivationRevocationAndDeleteModes();
         $test->testGroupLifecyclePoliciesAndDynamicMembership();
+        $test->testPutUserEmailKeyingAndSoftDeletedTrashbinExclusion();
     } catch (\Throwable $e) {
         echo "\n❌ Test Failed: " . $e->getMessage() . "\n";
         exit(1);

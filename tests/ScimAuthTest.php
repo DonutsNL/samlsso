@@ -361,6 +361,63 @@ namespace GlpiPlugin\Samlsso\Tests {
 
             echo "✅ SCIM Auth: IPv4/IPv6 CIDR allowlist and 10/60s failed-auth rate limiter verified\n";
         }
+
+        /**
+         * Verify SAMLSSO_SCIM_RATE_LIMIT override and [60..60000] clamping (#215).
+         *
+         * @return void
+         * @throws \Exception
+         */
+        public function testConfigurableAuthenticatedRateLimitOverride(): void
+        {
+            global $GLPI_CACHE;
+            $GLPI_CACHE = new MockSimpleCache();
+
+            try {
+                putenv('SAMLSSO_SCIM_RATE_LIMIT');
+                if (ScimAuthenticator::getMaxAuthenticatedPerWindow() !== 600) {
+                    throw new \Exception('Expected default authenticated SCIM rate limit of 600.');
+                }
+
+                putenv('SAMLSSO_SCIM_RATE_LIMIT=12');
+                if (ScimAuthenticator::getMaxAuthenticatedPerWindow() !== 60) {
+                    throw new \Exception('Expected authenticated SCIM rate limit floor clamped to 60.');
+                }
+
+                putenv('SAMLSSO_SCIM_RATE_LIMIT=999999');
+                if (ScimAuthenticator::getMaxAuthenticatedPerWindow() !== 60000) {
+                    throw new \Exception('Expected authenticated SCIM rate limit ceiling clamped to 60000.');
+                }
+
+                putenv('SAMLSSO_SCIM_RATE_LIMIT=60');
+                $generated = ScimAuthenticator::generateToken();
+                $this->configureActiveScimIdp($generated['hash'], 'db');
+                $auth = new ScimAuthenticator();
+                $req = Request::create('https://glpi.local/plugins/samlsso/front/scim/v2/5/Users', 'GET', [], [], [], [
+                    'HTTPS'              => 'on',
+                    'HTTP_AUTHORIZATION' => 'Bearer ' . $generated['plaintext'],
+                    'REMOTE_ADDR'        => '198.51.100.55',
+                ]);
+
+                for ($i = 1; $i <= 60; $i++) {
+                    $auth->authenticate($req, 5);
+                }
+
+                $limited = false;
+                try {
+                    $auth->authenticate($req, 5);
+                } catch (ScimException $e) {
+                    $limited = ($e->getHttpStatus() === 429);
+                }
+                if (!$limited) {
+                    throw new \Exception('Expected 61st request to hit configured SAMLSSO_SCIM_RATE_LIMIT=60 ceiling.');
+                }
+            } finally {
+                putenv('SAMLSSO_SCIM_RATE_LIMIT');
+            }
+
+            echo "✅ SCIM Auth: Configurable SAMLSSO_SCIM_RATE_LIMIT override and [60..60000] clamping verified (#215)\n";
+        }
     }
 }
 
@@ -370,6 +427,7 @@ namespace {
         $test->testScimResponseFactoryHeadersAndErrorSchema();
         $test->testTransportAndTokenAuthentication();
         $test->testCidrAllowlistAndRateLimiting();
+        $test->testConfigurableAuthenticatedRateLimitOverride();
     } catch (\Throwable $e) {
         echo "\n❌ Test Failed: " . $e->getMessage() . "\n";
         exit(1);

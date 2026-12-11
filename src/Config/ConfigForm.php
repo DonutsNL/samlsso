@@ -153,7 +153,7 @@ class ConfigForm    //NOSONAR complexity by design.
             ConfigEntity::CONF_ICON, ConfigEntity::CONF_ICON_URL, ConfigEntity::LOGIN_HEADER_TEXT,
             ConfigEntity::ENFORCE_SSO, ConfigEntity::PROXIED,
             ConfigEntity::STRICT, ConfigEntity::DEBUG, ConfigEntity::USER_JIT, ConfigEntity::FORCE_AUTHN,
-            ConfigEntity::SYNC_ON_LOGIN, ConfigEntity::REQUEST_TIMEOUT, ConfigEntity::INACTIVITY_TIMEOUT,
+            ConfigEntity::SYNC_ON_LOGIN, ConfigEntity::REQUEST_TIMEOUT,
             ConfigEntity::SECURITY_WANTMESSAGESSIGNED,
             ConfigEntity::SECURITY_WANTASSERTIONSSIGNED,
             ConfigEntity::SECURITY_WANTASSERTIONSENCRYPTED,
@@ -275,7 +275,7 @@ class ConfigForm    //NOSONAR complexity by design.
             ConfigEntity::CONF_ICON, ConfigEntity::CONF_ICON_URL, ConfigEntity::LOGIN_HEADER_TEXT,
             ConfigEntity::ENFORCE_SSO, ConfigEntity::PROXIED,
             ConfigEntity::STRICT, ConfigEntity::DEBUG, ConfigEntity::USER_JIT, ConfigEntity::FORCE_AUTHN,
-            ConfigEntity::SYNC_ON_LOGIN, ConfigEntity::REQUEST_TIMEOUT, ConfigEntity::INACTIVITY_TIMEOUT,
+            ConfigEntity::SYNC_ON_LOGIN, ConfigEntity::REQUEST_TIMEOUT,
             ConfigEntity::SECURITY_WANTMESSAGESSIGNED,
             ConfigEntity::SECURITY_WANTASSERTIONSSIGNED,
             ConfigEntity::SECURITY_WANTASSERTIONSENCRYPTED,
@@ -689,7 +689,7 @@ class ConfigForm    //NOSONAR complexity by design.
 
         $actorId = (int) \Session::getLoginUserID();
         Toolbox::logInFile(
-            PLUGIN_SAMLSSO_LOGEVENTS,
+            PLUGIN_NAME . PLUGIN_SAMLSSO_LOGEVENTS,
             sprintf("SCIM Bearer token generated or rotated for IdP #%d by user #%d\n", $targetId, $actorId)
         );
 
@@ -778,8 +778,12 @@ class ConfigForm    //NOSONAR complexity by design.
 
         // Validate configEntity and claim mappings
         if($configEntity->isValid() && $claimMapValid){
-            // Get the normalized database fields
-            $fields = $configEntity->getDBFields([ConfigEntity::ID, ConfigEntity::CREATE_DATE, ConfigEntity::MOD_DATE]);
+            $fields = $configEntity->getDBFields([
+                ConfigEntity::ID,
+                ConfigEntity::CREATE_DATE,
+                ConfigEntity::MOD_DATE,
+                ConfigEntity::INACTIVITY_TIMEOUT,
+            ]);
             // Get instance of SamlConfig for db update.
             $config = new Config();
             // Perform database insert using db fields.
@@ -822,8 +826,11 @@ class ConfigForm    //NOSONAR complexity by design.
 
         // Validate configEntity and claim mappings
         if($configEntity->isValid() && $claimMapValid){
-            // Get the normalized database fields
-            $fields = $configEntity->getDBFields([ConfigEntity::CREATE_DATE, ConfigEntity::IS_DELETED]);
+            $fields = $configEntity->getDBFields([
+                ConfigEntity::CREATE_DATE,
+                ConfigEntity::IS_DELETED,
+                ConfigEntity::INACTIVITY_TIMEOUT,
+            ]);
             // Add the cross site request forgery token to the fields if present (legacy GLPI)
             if (isset($postData['_glpi_csrf_token'])) {
                 $fields['_glpi_csrf_token'] = $postData['_glpi_csrf_token'];

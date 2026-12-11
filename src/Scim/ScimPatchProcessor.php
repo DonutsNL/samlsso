@@ -61,17 +61,51 @@ final class ScimPatchProcessor
     /** @var string RFC 7644 §3.5.2 PatchOp schema URN. */
     public const SCHEMA_PATCH_OP = 'urn:ietf:params:scim:api:messages:2.0:PatchOp';
 
-    /** @var int Maximum raw JSON request body size (256 KB). */
-    public const MAX_BODY_BYTES = 262144;
+    /** @var int Maximum raw JSON request body size (1 MiB, per ADR 0004 §5.5). */
+    public const MAX_BODY_BYTES = 1048576;
 
     /** @var int Maximum JSON nesting depth. */
     public const MAX_JSON_DEPTH = 16;
 
-    /** @var int Maximum PatchOp operations per request. */
+    /** @var int Default maximum PatchOp operations per request. */
     public const MAX_OPERATIONS = 100;
 
+    /** @var int Lower bound for server-configured maximum PatchOp operations per request. */
+    public const MIN_OPERATIONS = 10;
+
+    /** @var int Upper ceiling for server-configured maximum PatchOp operations per request. */
+    public const MAX_OPERATIONS_CEILING = 5000;
+
     /**
-     * Decode a SCIM JSON request body enforcing 256 KB size and depth-16 bounds.
+     * Resolve the effective maximum PatchOp operations per SCIM PATCH request (#215).
+     *
+     * Supports zero-migration server-level overrides via PHP constant PLUGIN_SAMLSSO_SCIM_MAX_PATCH_OPS
+     * or environment variable SAMLSSO_SCIM_MAX_PATCH_OPS, clamped to [10..5000].
+     *
+     * @return int
+     */
+    public static function getMaxOperations(): int
+    {
+        $raw = null;
+        if (defined('PLUGIN_SAMLSSO_SCIM_MAX_PATCH_OPS')) {
+            $raw = constant('PLUGIN_SAMLSSO_SCIM_MAX_PATCH_OPS');
+        } else {
+            $envVal = getenv('SAMLSSO_SCIM_MAX_PATCH_OPS');
+            if ($envVal !== false && trim((string) $envVal) !== '') {
+                $raw = trim((string) $envVal);
+            }
+        }
+
+        if ($raw === null || (!is_int($raw) && (!is_string($raw) || preg_match('/^-?\d+$/', $raw) !== 1))) {
+            return self::MAX_OPERATIONS;
+        }
+
+        $parsed = (int) $raw;
+        return max(self::MIN_OPERATIONS, min(self::MAX_OPERATIONS_CEILING, $parsed));
+    }
+
+    /**
+     * Decode a SCIM JSON request body enforcing 1 MiB size and depth-16 bounds.
      *
      * @param string $rawBody Raw HTTP request body.
      * @return array<string, mixed>
@@ -82,7 +116,7 @@ final class ScimPatchProcessor
         if (strlen($rawBody) > self::MAX_BODY_BYTES) {
             throw new ScimException(
                 Response::HTTP_REQUEST_ENTITY_TOO_LARGE,
-                'SCIM request body exceeds maximum allowed size of 256 KB.'
+                'SCIM request body exceeds maximum allowed size of 1 MB.'
             );
         }
 
@@ -284,7 +318,7 @@ final class ScimPatchProcessor
             );
         }
 
-        if (count($operations) > self::MAX_OPERATIONS) {
+        if (count($operations) > self::getMaxOperations()) {
             throw new ScimException(
                 Response::HTTP_BAD_REQUEST,
                 'SCIM PATCH request exceeds maximum allowed operations count.',

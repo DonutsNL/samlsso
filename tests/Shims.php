@@ -1021,6 +1021,10 @@ namespace {
                 return true; 
             }
 
+            public function dropField(string $table, string $field): bool {
+                return true;
+            }
+
             public function changeField(string $table, string $field, string $new_field, string $type, array $options = []): bool { 
                 return true; 
             }

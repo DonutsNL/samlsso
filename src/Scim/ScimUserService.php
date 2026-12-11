@@ -507,7 +507,10 @@ final class ScimUserService
             $updatePayload[SamlUser::DELETED] = 0;
         }
         if (!empty($extracted['emails'])) {
-            $updatePayload[SamlUser::EMAIL] = $extracted['emails'];
+            $emailPlan = SamlUser::buildGlpiEmailUpdateInput($userId, $extracted['emails'], true);
+            foreach ($emailPlan['payload'] as $emailKey => $emailVal) {
+                $updatePayload[$emailKey] = $emailVal;
+            }
         }
 
         $titleId = $this->resolveExistingUserTitleId($extracted['jobtitle']);
@@ -595,7 +598,8 @@ final class ScimUserService
                 continue;
             }
 
-            if ($updatingUserId !== null || !$this->isRowAdoptableOnCreate($candRow, $idpId)) {
+            $candName = strtolower(trim((string) ($candRow[SamlUser::NAME] ?? '')));
+            if ($candName === 'glpi') {
                 throw new ScimException(
                     Response::HTTP_CONFLICT,
                     'Username or email conflicts with an existing GLPI user account.',
@@ -603,10 +607,29 @@ final class ScimUserService
                 );
             }
 
-            if ((int) ($candRow[SamlUser::DELETED] ?? 0) === 1) {
+            $candDeleted = (int) ($candRow[SamlUser::DELETED] ?? 0) === 1;
+            $ownedByThisIdp = $this->isRowOwnedByIdp($candRow, $idpId);
+
+            /**
+             * Ignore soft-deleted trashbin rows belonging to local, LDAP, unbound, or foreign sources (#212)
+             * while failing closed on soft-deleted rows already owned by this IdP.
+             */
+            if ($candDeleted && !$ownedByThisIdp) {
+                continue;
+            }
+
+            if ($candDeleted && $ownedByThisIdp) {
                 throw new ScimException(
                     Response::HTTP_CONFLICT,
                     'Matching external GLPI user is in the trashbin and cannot be recreated via POST.',
+                    'uniqueness'
+                );
+            }
+
+            if ($updatingUserId !== null || !$this->isRowAdoptableOnCreate($candRow, $idpId)) {
+                throw new ScimException(
+                    Response::HTTP_CONFLICT,
+                    'Username or email conflicts with an existing GLPI user account.',
                     'uniqueness'
                 );
             }

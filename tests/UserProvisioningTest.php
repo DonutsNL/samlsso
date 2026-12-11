@@ -982,6 +982,137 @@ namespace GlpiPlugin\Samlsso\Tests {
                 \GlpiPlugin\Samlsso\LoginFlow::$throwOnError = false;
             }
         }
+
+        /**
+         * Test Issues #208, #212, and #214:
+         * - #208: sync_on_login adds changed email with _default_email=-1 and promotes existing secondary email by ID.
+         * - #214: catch-all PROFILESID / ENTITY_ID / GROUP_DEFAULT rule actions do not overwrite existing user defaults.
+         * - #212: soft-deleted non-IdP trashbin accounts do not block active SAML users, while 'glpi' and own-IdP deleted rows fail closed.
+         */
+        public function testEmailDefaultPromotionProfileDefaultPreservationAndTrashbinExclusion(): void {
+            \GlpiPlugin\Samlsso\LoginFlow::$throwOnError = true;
+            try {
+                $samlUser = new SamlUser();
+                MockConfigEntity::$mockFields[ConfigEntity::ID] = 5;
+                MockConfigEntity::$mockFields[ConfigEntity::SYNC_ON_LOGIN] = 1;
+                MockConfigEntity::$mockFields[ConfigEntity::USER_JIT] = 0;
+                $configEntity = new ConfigEntity(5);
+
+                /**
+                 * 1. Issue #208 Case A: Brand-new IdP email sends [-1 => newEmail] + _default_email => -1.
+                 */
+                $this->db->setResponse('glpi_users', [
+                    ['id' => 801, 'name' => 'm.durand', 'authtype' => 4, 'auths_id' => SamlUser::toAuthsId(5), 'is_deleted' => 0, 'is_active' => 1],
+                ]);
+                $this->db->setResponse('glpi_useremails', [
+                    ['id' => 10, 'users_id' => 801, 'email' => 'old@example.com', 'is_default' => 1],
+                ]);
+                \User::$mockObject->mockUserData = ['id' => 801, 'name' => 'm.durand', 'authtype' => 4, 'auths_id' => SamlUser::toAuthsId(5), 'is_deleted' => 0, 'is_active' => 1];
+                \User::$mockObject->mockUpdateCalled = false;
+                \User::$mockObject->updatedUserData = null;
+
+                $samlUser->getOrCreateUser($this->getFullUserData('m.durand', 'new@example.com'), $configEntity);
+                $payloadA = \User::$mockObject->updatedUserData ?? [];
+                if (($payloadA[SamlUser::EMAIL][-1] ?? '') !== 'new@example.com' || ($payloadA[SamlUser::DEFAULT_EMAIL] ?? null) !== -1) {
+                    throw new \Exception("Expected [-1 => 'new@example.com'] and _default_email = -1 for changed IdP email (#208).");
+                }
+
+                /**
+                 * 2. Issue #208 Case B: Existing secondary email (is_default = 0, id = 11) is promoted via [11 => email] + _default_email => 11.
+                 */
+                $this->db->setResponse('glpi_useremails', [
+                    ['id' => 10, 'users_id' => 801, 'email' => 'old@example.com', 'is_default' => 1],
+                    ['id' => 11, 'users_id' => 801, 'email' => 'new@example.com', 'is_default' => 0],
+                ]);
+                \User::$mockObject->mockUpdateCalled = false;
+                \User::$mockObject->updatedUserData = null;
+
+                $samlUser->getOrCreateUser($this->getFullUserData('m.durand', 'new@example.com'), $configEntity);
+                $payloadB = \User::$mockObject->updatedUserData ?? [];
+                if (($payloadB[SamlUser::EMAIL][11] ?? '') !== 'new@example.com' || ($payloadB[SamlUser::DEFAULT_EMAIL] ?? null) !== 11) {
+                    throw new \Exception("Expected existing secondary email id=11 to be promoted to _default_email=11 (#208).");
+                }
+
+                /**
+                 * 3. Issue #214b: Existing technician (profiles_id=6, entities_id=2, groups_id=12) keeps defaults
+                 * when a catch-all rule only assigns PROFILESID=1, ENTITY_ID=0, GROUP_DEFAULT=99.
+                 */
+                \User::$mockObject->mockUserData = [
+                    'id'          => 802,
+                    'name'        => 'tech_user',
+                    'profiles_id' => 6,
+                    'entities_id' => 2,
+                    'groups_id'   => 12,
+                    'is_active'   => 1,
+                ];
+                \User::$mockObject->mockUpdateCalled = false;
+                \User::$mockObject->updatedUserData = null;
+
+                $samlUser->updateUserRights([
+                    SamlUser::RULEOUTPUT => [
+                        SamlUser::USERSID       => 802,
+                        SamlUser::PROFILESID    => 1,
+                        SamlUser::ENTITY_ID     => 0,
+                        SamlUser::GROUP_DEFAULT => 99,
+                    ],
+                ]);
+                if (\User::$mockObject->mockUpdateCalled) {
+                    throw new \Exception("Catch-all PROFILESID/ENTITY_ID/GROUP_DEFAULT rule must NOT clobber existing technician defaults (#214).");
+                }
+
+                /**
+                 * 4. Issue #212: Soft-deleted local DB_GLPI user sharing email in trashbin must NOT block active SAML user.
+                 */
+                $this->db->setResponse('glpi_users', [
+                    ['id' => 810, 'name' => 'legacy_local', 'authtype' => 1, 'auths_id' => 0, 'is_deleted' => 1, 'is_active' => 0],
+                    ['id' => 811, 'name' => 'hq.roma@example.com', 'authtype' => 4, 'auths_id' => SamlUser::toAuthsId(5), 'is_deleted' => 0, 'is_active' => 1],
+                ]);
+                $this->db->setResponse('glpi_useremails', [
+                    ['id' => 20, 'users_id' => 810, 'email' => 'shared@example.com', 'is_default' => 1],
+                    ['id' => 21, 'users_id' => 811, 'email' => 'shared@example.com', 'is_default' => 1],
+                ]);
+                \User::$mockObject->mockUserData = ['id' => 811, 'name' => 'hq.roma@example.com', 'authtype' => 4, 'auths_id' => SamlUser::toAuthsId(5), 'is_deleted' => 0, 'is_active' => 1];
+
+                $resolvedActive = $samlUser->getOrCreateUser($this->getFullUserData('hq.roma@example.com', 'shared@example.com'), $configEntity);
+                if ((int)($resolvedActive->fields['id'] ?? 0) !== 811) {
+                    throw new \Exception("Soft-deleted local user blocked active SAML user id=811 (#212).");
+                }
+
+                /** Soft-deleted 'glpi' super-admin MUST still fail closed unconditionally. */
+                $this->db->setResponse('glpi_users', [
+                    ['id' => 1, 'name' => 'glpi', 'authtype' => 1, 'auths_id' => 0, 'is_deleted' => 1, 'is_active' => 0],
+                ]);
+                $this->db->clearResponse('glpi_useremails');
+                try {
+                    $samlUser->getOrCreateUser($this->getFullUserData('glpi', 'glpi@example.com'), $configEntity);
+                    throw new \Exception("Soft-deleted 'glpi' account must still fail closed.");
+                } catch (\Exception $e) {
+                    if (!str_contains($e->getMessage(), 'uses local GLPI authentication')) {
+                        throw $e;
+                    }
+                }
+
+                /** Soft-deleted own-IdP SAML account MUST hit explicit trashbin restore/purge notice. */
+                $this->db->setResponse('glpi_users', [
+                    ['id' => 812, 'name' => 'deleted_saml', 'authtype' => 4, 'auths_id' => SamlUser::toAuthsId(5), 'is_deleted' => 1, 'is_active' => 1],
+                ]);
+                \User::$mockObject->mockUserData = ['id' => 812, 'name' => 'deleted_saml', 'authtype' => 4, 'auths_id' => SamlUser::toAuthsId(5), 'is_deleted' => 1, 'is_active' => 1];
+                try {
+                    $samlUser->getOrCreateUser($this->getFullUserData('deleted_saml', 'deleted_saml@example.com'), $configEntity);
+                    throw new \Exception("Soft-deleted own-IdP SAML account must fail closed with trashbin message.");
+                } catch (\Exception $e) {
+                    if (!str_contains($e->getMessage(), 'marked deleted')) {
+                        throw $e;
+                    }
+                }
+
+                echo "✅ Default email promotion (#208), existing profile default preservation (#214), and trashbin collision rules (#212) verified\n";
+            } finally {
+                $this->db->clearResponse('glpi_users');
+                $this->db->clearResponse('glpi_useremails');
+                \GlpiPlugin\Samlsso\LoginFlow::$throwOnError = false;
+            }
+        }
     }
 }
 
@@ -1007,6 +1138,7 @@ namespace {
         $test->testSyncUserFieldsProtectsSensitiveFields();
         $test->testSyncUserFieldsRegistrationNumberAndSyntheticStripping();
         $test->testScopedMultiIdpCandidateResolutionAndLocalCollisionBlock();
+        $test->testEmailDefaultPromotionProfileDefaultPreservationAndTrashbinExclusion();
         $test = null;
     } catch (\Exception $e) {
         echo "\n❌ Test Failed: " . $e->getMessage() . "\n";

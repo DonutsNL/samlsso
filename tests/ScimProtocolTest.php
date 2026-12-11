@@ -328,9 +328,15 @@ namespace GlpiPlugin\Samlsso\Tests {
             }
 
             /**
-             * Enforce 256 KB body size limit (HTTP 413).
+             * Accept 300 KB JSON payload within 1 MiB cap and enforce 1 MiB body size limit (HTTP 413, #215).
              */
-            $oversizedJson = '{"a":"' . str_repeat('x', 270000) . '"}';
+            $mediumJson = '{"a":"' . str_repeat('x', 300000) . '"}';
+            $decodedMedium = ScimPatchProcessor::decodeJsonBody($mediumJson);
+            if (strlen((string) ($decodedMedium['a'] ?? '')) !== 300000) {
+                throw new \Exception('Expected 300KB JSON payload within 1 MiB cap to decode cleanly.');
+            }
+
+            $oversizedJson = '{"a":"' . str_repeat('x', 1060000) . '"}';
             $blocked413 = false;
             try {
                 ScimPatchProcessor::decodeJsonBody($oversizedJson);
@@ -338,7 +344,35 @@ namespace GlpiPlugin\Samlsso\Tests {
                 $blocked413 = ($e->getHttpStatus() === 413);
             }
             if (!$blocked413) {
-                throw new \Exception('Oversized >256KB JSON payload did not throw HTTP 413.');
+                throw new \Exception('Oversized >1MB JSON payload did not throw HTTP 413.');
+            }
+
+            /**
+             * Verify configurable SAMLSSO_SCIM_MAX_PATCH_OPS override and [10..5000] clamping (#215).
+             */
+            try {
+                putenv('SAMLSSO_SCIM_MAX_PATCH_OPS=2');
+                if (ScimPatchProcessor::getMaxOperations() !== 10) {
+                    throw new \Exception('Expected SAMLSSO_SCIM_MAX_PATCH_OPS floor clamped to 10.');
+                }
+                putenv('SAMLSSO_SCIM_MAX_PATCH_OPS=99999');
+                if (ScimPatchProcessor::getMaxOperations() !== 5000) {
+                    throw new \Exception('Expected SAMLSSO_SCIM_MAX_PATCH_OPS ceiling clamped to 5000.');
+                }
+                putenv('SAMLSSO_SCIM_MAX_PATCH_OPS=150');
+                $manyMemberOps = [];
+                for ($i = 1; $i <= 120; $i++) {
+                    $manyMemberOps[] = ['op' => 'Add', 'path' => 'members', 'value' => [['value' => (string) $i]]];
+                }
+                $extracted120 = ScimPatchProcessor::extractGroupOperations([
+                    'schemas'    => ['urn:ietf:params:scim:api:messages:2.0:PatchOp'],
+                    'Operations' => $manyMemberOps,
+                ]);
+                if (count($extracted120['addMemberIds']) !== 120) {
+                    throw new \Exception('Expected 120 Group PATCH operations to succeed when SAMLSSO_SCIM_MAX_PATCH_OPS=150.');
+                }
+            } finally {
+                putenv('SAMLSSO_SCIM_MAX_PATCH_OPS');
             }
 
             /**

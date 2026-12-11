@@ -854,7 +854,29 @@ namespace GlpiPlugin\Samlsso\Tests {
                 throw new \Exception("expireStaleAcsRequests() must transition empty-session PHASE_TIMED_OUT rows to PHASE_LOGOFF.");
             }
 
-            echo "✅ LoginState: empty sessionId collision guard and stale PHASE_TIMED_OUT self-healing verified (Issues #209, #211)\n";
+            /** Verify install() also finalizes pre-1.4.1 empty-session PHASE_INITIAL (1) rows (#209, #216). */
+            $db->updatedRows = [];
+            LoginState::install(new \Migration('1.4.1'));
+            $foundUpgradeInitialCleanup = false;
+            foreach ($db->updatedRows as $update) {
+                $targetPhases = $update['where'][LoginState::PHASE] ?? null;
+                if (
+                    $update['table'] === $table
+                    && ($update['data'][LoginState::PHASE] ?? null) === LoginState::PHASE_LOGOFF
+                    && is_array($targetPhases)
+                    && in_array(LoginState::PHASE_INITIAL, $targetPhases, true)
+                    && in_array(LoginState::PHASE_SAML_ACS, $targetPhases, true)
+                    && in_array(LoginState::PHASE_TIMED_OUT, $targetPhases, true)
+                ) {
+                    $foundUpgradeInitialCleanup = true;
+                    break;
+                }
+            }
+            if (!$foundUpgradeInitialCleanup) {
+                throw new \Exception("LoginState::install() must finalize leftover empty-session PHASE_INITIAL rows (#216).");
+            }
+
+            echo "✅ LoginState: empty sessionId collision guard and stale PHASE_INITIAL/PHASE_TIMED_OUT self-healing verified (Issues #209, #211, #216)\n";
         }
     }
 }

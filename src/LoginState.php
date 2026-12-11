@@ -113,6 +113,14 @@ class LoginState extends CommonDBTM
      */
     private static int $lastAcsCleanupTime = 0;
 
+    /**
+     * Re-entrancy guard preventing internal CommonDBTM metadata instantiations (new static())
+     * inside CommonDBTM::add() / update() from running nested state queries (#209, #216).
+     *
+     * @var bool
+     */
+    private static bool $inPersistence = false;
+
     private $state = [];                                        // Stores the stateValues;
 
     /**
@@ -146,6 +154,10 @@ class LoginState extends CommonDBTM
      */
     private function getState(string $samlInResponseTo): void
     {
+        if (self::$inPersistence && $samlInResponseTo === '') {
+            return;
+        }
+
         if ($samlInResponseTo === '' && session_id() === '') {
             $this->createInitialState();
             return;
@@ -332,8 +344,24 @@ class LoginState extends CommonDBTM
         if (!$this->state[LoginState::STATE_ID]) {
             throw new LoginStateException('Tried to update non-existing state with session:' . session_id());
         }
-        if (!$this->update($this->state)) {
+        if (!$this->persistStateUpdate()) {
             throw new LoginStateException('Failed to update state in database with session:' . session_id());
+        }
+    }
+
+    /**
+     * Execute CommonDBTM::update() under the static re-entrancy guard so internal GLPI
+     * searchOptions() / filterValues() instantiations of new LoginState() remain inert.
+     *
+     * @return bool
+     */
+    private function persistStateUpdate(): bool
+    {
+        self::$inPersistence = true;
+        try {
+            return (bool) $this->update($this->state);
+        } finally {
+            self::$inPersistence = false;
         }
     }
 
@@ -391,7 +419,12 @@ class LoginState extends CommonDBTM
         }
 
         if (!isset($this->state[LoginState::STATE_ID])) {
-            $id = $this->add($this->state);
+            self::$inPersistence = true;
+            try {
+                $id = $this->add($this->state);
+            } finally {
+                self::$inPersistence = false;
+            }
             if ($id) {
                 // Make the ID available to the object.
                 // So it can be referenced;
@@ -1702,15 +1735,15 @@ class LoginState extends CommonDBTM
      * Transition expired or leftover empty-session states directly to PHASE_LOGOFF so
      * orphaned sessionless records can never accumulate in active lookup phases.
      *
-     * @param bool $includePendingAcs Also transition unauthenticated empty-session ACS rows (during upgrades).
+     * @param bool $includeUpgradeResidue Also transition unauthenticated empty-session INITIAL/ACS rows on upgrade.
      * @return void
      */
-    private static function finalizeEmptySessionTimedOutStates(bool $includePendingAcs = false): void
+    private static function finalizeEmptySessionTimedOutStates(bool $includeUpgradeResidue = false): void
     {
         global $DB;
 
-        $phases = $includePendingAcs
-            ? [LoginState::PHASE_SAML_ACS, LoginState::PHASE_TIMED_OUT]
+        $phases = $includeUpgradeResidue
+            ? [LoginState::PHASE_INITIAL, LoginState::PHASE_SAML_ACS, LoginState::PHASE_TIMED_OUT]
             : LoginState::PHASE_TIMED_OUT;
 
         $DB->update(

@@ -677,6 +677,16 @@ namespace GlpiPlugin\Samlsso\Tests {
                 if (Loginstate::$lastInstance !== null) {
                     throw new \Exception("SP metadata route doAuth() should return before instantiating LoginState.");
                 }
+
+                /** Static asset and compiled CSS/locale endpoints must also skip LoginState even with an active session cookie (#216). */
+                foreach (['/public/css/samlSSO.css', '/js/common.min.js?v=123', '/front/css.php', '/front/locale.php'] as $assetUri) {
+                    Loginstate::$lastInstance = null;
+                    $_SERVER['REQUEST_URI'] = $assetUri;
+                    (new LoginFlow())->doAuth();
+                    if (Loginstate::$lastInstance !== null) {
+                        throw new \Exception("Static asset '$assetUri' with active session cookie must return before instantiating LoginState (#216).");
+                    }
+                }
             } finally {
                 $GLPI_IS_COMMAND_LINE = $originalCli;
                 $_SERVER['REQUEST_URI'] = $originalUri;
@@ -686,6 +696,40 @@ namespace GlpiPlugin\Samlsso\Tests {
             }
 
             echo "✅ Stateless, CLI, and SP metadata fast-exit verified in doAuth() (Issues #209, #211)\n";
+        }
+
+        /**
+         * Test that recordUserLastLogin stamps glpi_users.last_login with the PHP runtime clock (#213).
+         *
+         * @throws \Exception if last_login is missing from auth user fields or database update rows.
+         */
+        public function testRecordUserLastLoginStampsDatabase(): void
+        {
+            $this->db->updatedRows = [];
+            $auth = new \GlpiPlugin\Samlsso\LoginFlow\Auth();
+            $auth->user = (object) ['fields' => ['id' => 42, 'name' => 'jdoe@example.com']];
+
+            $flow = new LoginFlow();
+            $refl = new \ReflectionMethod(LoginFlow::class, 'recordUserLastLogin');
+            $refl->setAccessible(true);
+            $refl->invoke($flow, $auth);
+
+            $stamped = $auth->user->fields['last_login'] ?? '';
+            if (!is_string($stamped) || preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $stamped) !== 1) {
+                throw new \Exception('Expected auth->user->fields[last_login] timestamp, got: ' . var_export($stamped, true));
+            }
+
+            $lastUpdate = end($this->db->updatedRows);
+            if (
+                !is_array($lastUpdate) ||
+                ($lastUpdate['table'] ?? '') !== 'glpi_users' ||
+                ($lastUpdate['data']['last_login'] ?? '') !== $stamped ||
+                ($lastUpdate['where']['id'] ?? 0) !== 42
+            ) {
+                throw new \Exception('Expected glpi_users.last_login DB update for user #42, got: ' . var_export($lastUpdate, true));
+            }
+
+            echo "✅ SAML login stamps glpi_users.last_login (#213)\n";
         }
     }
 }
@@ -713,6 +757,7 @@ namespace {
         $test->testDeepLinkRelayStatePreservation();
         $test->testCustomLoginScreenHeaderAndButtonIconRendering();
         $test->testStatelessCliAndMetaFastExit();
+        $test->testRecordUserLastLoginStampsDatabase();
         $test = null;
     } catch (\Exception $e) {
         echo "\n❌ Test Failed: " . $e->getMessage() . "\n";
